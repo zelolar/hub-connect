@@ -21,21 +21,31 @@ profiles = load("profiles")
 
 NOW = 1_800_000_000.0
 STATES = {
-    "sensor.mini_pc_uso_cpu": ("16.94", {}),
-    "sensor.mini_pc_uso_ram": ("78.4", {}),
-    "sensor.mini_pc_ram_usada": ("12.3", {}),
-    "sensor.mini_pc_ram_disponivel": ("3.5", {}),
-    "sensor.minipc_vms": ("1", {"vms": [{"etat": "Running"}]}),
-    "sensor.minipc_vm_home_assistant_inicio": ("2027-01-15T05:20:00+00:00", {}),
-    "sensor.rede_wan": ("ligado", {}),
-    "binary_sensor.rede_udr7_online": ("on", {}),
-    "binary_sensor.rede_ap_casa2_online": ("on", {}),
-    "binary_sensor.rede_ap_jardim_online": ("off", {}),
-    "binary_sensor.rede_ap_piscina_online": ("unavailable", {}),
-    "sensor.zte_wan_ip": ("168.196.107.200", {}),
-    "sensor.1_node_pve_utilisation_cpu": ("3.2", {}),
-    "sensor.4_vm_home_assistant_101_ram_utilisee": ("6.0", {}),
-    "sensor.ax7501_b1_vitesse_de_telechargement": ("15000", {}),
+    "sensor.srv_cpu": ("16.94", {}),
+    "sensor.srv_ram_pct": ("78.4", {}),
+    "sensor.srv_ram_used": ("12.3", {}),
+    "sensor.srv_ram_free": ("3.5", {}),
+    "sensor.srv_vms": ("1", {"vms": [{"etat": "Running"}]}),
+    "sensor.vm_start": ("2027-01-15T05:20:00+00:00", {}),
+    "sensor.wan_state": ("connected", {}),
+    "binary_sensor.router_online": ("on", {}),
+    "binary_sensor.ap1_online": ("on", {}),
+    "binary_sensor.ap2_online": ("off", {}),
+    "binary_sensor.ap3_online": ("unavailable", {}),
+    "sensor.wan_ip": ("203.0.113.10", {}),
+    "sensor.vm_ram_gb": ("6.0", {}),
+    "sensor.wan_kbps": ("15000", {}),
+}
+_AP = ["binary_sensor.router_online", "binary_sensor.ap1_online", "binary_sensor.ap2_online", "binary_sensor.ap3_online"]
+EXAMPLE = {
+    "host": {"n": {"const": "Serveur"}, "cpu": "sensor.srv_cpu", "ram": {"entity": "sensor.srv_ram_pct", "round": 0},
+             "ram_tot_gb": {"sum": ["sensor.srv_ram_used", "sensor.srv_ram_free"]}, "temp": "sensor.srv_temp"},
+    "vm": {"st": {"entity": "sensor.srv_vms", "attr": "vms", "path": [0, "etat"], "as": "str"},
+           "up_h": {"since": "sensor.vm_start"}, "ram_mb": {"entity": "sensor.vm_ram_gb", "scale": 1024, "round": 0}},
+    "net": {"wan": {"entity": "sensor.wan_state", "as": "bool", "true": ["connected"]},
+            "gw": {"entity": "binary_sensor.router_online", "as": "bool"}, "ip": {"entity": "sensor.wan_ip", "as": "str"},
+            "down": {"entity": "sensor.wan_kbps", "scale": 0.008192, "round": 2},
+            "dev_on": {"count_on": _AP}, "dev_tot": {"count": _AP}},
 }
 
 
@@ -45,45 +55,46 @@ def get(eid):
 
 class MappingTest(unittest.TestCase):
     def test_numbers_and_rounding(self):
-        r = mapping.resolve_block(profiles.PROFILES["minipc_hyperv"]["map"]["host"], get, NOW)
+        r = mapping.resolve_block(EXAMPLE["host"], get, NOW)
         self.assertEqual(r["cpu"], 16.9)
         self.assertEqual(r["ram"], 78)
         self.assertEqual(r["ram_tot_gb"], 15.8)
         self.assertNotIn("temp", r)            # capteur absent : champ retiré
-        self.assertEqual(r["n"], "Mini PC")
+        self.assertEqual(r["n"], "Serveur")
 
     def test_vm_nested_attr_and_since(self):
-        spec = profiles.PROFILES["minipc_hyperv"]["map"]["vm"]
-        r = mapping.resolve_block(spec, get, 1_768_454_400.0 + 3600 * 5)   # 2027-01-15T05:20 + ... heures
+        r = mapping.resolve_block(EXAMPLE["vm"], get, 1_768_454_400.0 + 3600 * 5)
         self.assertEqual(r["st"], "Running")
         self.assertIn("up_h", r)
 
     def test_net_bool_and_counts(self):
-        r = mapping.resolve_block(profiles.PROFILES["minipc_hyperv"]["map"]["net"], get, NOW)
+        r = mapping.resolve_block(EXAMPLE["net"], get, NOW)
         self.assertEqual(r["wan"], 1)
         self.assertEqual(r["gw"], 1)
         self.assertEqual(r["dev_on"], 2)
         self.assertEqual(r["dev_tot"], 4)
-        self.assertEqual(r["ip"], "168.196.107.200")
+        self.assertEqual(r["ip"], "203.0.113.10")
 
     def test_scale(self):
-        r = mapping.resolve_block(profiles.PROFILES["proxmox"]["map"]["net"], get, NOW)
+        r = mapping.resolve_block(EXAMPLE["net"], get, NOW)
         self.assertEqual(r["down"], 122.88)    # 15000 x 0,008192
-        r = mapping.resolve_block(profiles.PROFILES["proxmox"]["map"]["vm"], get, NOW)
+        r = mapping.resolve_block(EXAMPLE["vm"], get, NOW)
         self.assertEqual(r["ram_mb"], 6144)
 
     def test_bad_states_give_none(self):
         self.assertIsNone(mapping.resolve("sensor.inconnu", get, NOW))
-        self.assertIsNone(mapping.resolve({"entity": "binary_sensor.rede_ap_piscina_online", "as": "bool"}, get, NOW))
-        self.assertIsNone(mapping.resolve({"sum": ["sensor.mini_pc_ram_usada", "sensor.absent"]}, get, NOW))
+        self.assertIsNone(mapping.resolve({"entity": "binary_sensor.ap3_online", "as": "bool"}, get, NOW))
+        self.assertIsNone(mapping.resolve({"sum": ["sensor.srv_ram_used", "sensor.absent"]}, get, NOW))
 
     def test_merge(self):
-        base_map = profiles.PROFILES["minipc_hyperv"]["map"]
-        m = mapping.merge_mapping(base_map, {"host": {"cpu": "sensor.autre", "temp": None, "ct": None}, "extra": {"a": "sensor.b"}})
+        m = mapping.merge_mapping(EXAMPLE, {"host": {"cpu": "sensor.autre", "temp": None, "ram": None}, "extra": {"a": "sensor.b"}})
         self.assertEqual(m["host"]["cpu"], "sensor.autre")
-        self.assertNotIn("ct", m["host"])
+        self.assertNotIn("ram", m["host"])
         self.assertIn("extra", m)
-        self.assertEqual(base_map["host"]["cpu"], "sensor.mini_pc_uso_cpu")   # le profil d'origine n'est pas modifié
+        self.assertEqual(EXAMPLE["host"]["cpu"], "sensor.srv_cpu")   # la table d'origine n'est pas modifiée
+
+    def test_no_house_specific_profile(self):
+        self.assertEqual(set(profiles.PROFILES), {"none"})
 
     def test_allowed_fields_match_hub_whitelist(self):
         allowed = {
@@ -91,9 +102,8 @@ class MappingTest(unittest.TestCase):
             "vm": {"n", "st", "cpu", "ram_mb", "ram_tot_mb", "disk_gb", "up_h"},
             "net": {"ip", "dev_n", "wan", "gw", "down", "up", "lat", "loss", "dev_on", "dev_tot", "drops", "sp_down", "sp_up"},
         }
-        for name, prof in profiles.PROFILES.items():
-            for block, fields in prof["map"].items():
-                self.assertLessEqual(set(fields), allowed[block], f"{name}/{block}")
+        for block, fields in EXAMPLE.items():
+            self.assertLessEqual(set(fields), allowed[block], block)
 
 
 if __name__ == "__main__":

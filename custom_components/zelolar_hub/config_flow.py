@@ -1,4 +1,4 @@
-"""Configuration dans l'interface de HA : adresse du hub, jeton, profil de l'installation."""
+"""Configuration dans l'interface de HA : adresse du hub, jeton."""
 from __future__ import annotations
 
 import json
@@ -9,23 +9,15 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import (SelectOptionDict, SelectSelector, SelectSelectorConfig, TextSelector,
-                                            TextSelectorConfig)
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig
 
-from .const import (CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, DEFAULT_PROFILE,
-                    DEFAULT_URL, DOMAIN)
+from .const import CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_TOKEN, CONF_URL, DEFAULT_URL, DOMAIN
 from .payload import build_payload
-from .profiles import PROFILES
 
 
-def _profile_selector() -> SelectSelector:
-    return SelectSelector(SelectSelectorConfig(
-        options=[SelectOptionDict(value=k, label=v["label"]) for k, v in PROFILES.items()], mode="dropdown"))
-
-
-async def _validate(hass: HomeAssistant, url: str, token: str, profile: str) -> str | None:
+async def _validate(hass: HomeAssistant, url: str, token: str) -> str | None:
     """Envoie un vrai message : le hub répond 401 si le jeton est refusé. Renvoie une clé d'erreur ou None."""
-    payload = build_payload(hass, {"profile": profile}, None, [])
+    payload = build_payload(hass, {}, None, [])
     try:
         async with async_get_clientsession(hass).post(
             url, json=payload, headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=20)
@@ -53,16 +45,14 @@ class ZeloLarHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if not url.startswith("https://"):
                 errors[CONF_URL] = "https_required"
             else:
-                err = await _validate(self.hass, url, token, user_input[CONF_PROFILE])
+                err = await _validate(self.hass, url, token)
                 if err is None:
                     return self.async_create_entry(
-                        title="ZeloLar Hub Connect", data={CONF_URL: url, CONF_TOKEN: token},
-                        options={CONF_PROFILE: user_input[CONF_PROFILE]})
+                        title="ZeloLar Hub Connect", data={CONF_URL: url, CONF_TOKEN: token})
                 errors["base"] = err
         schema = vol.Schema({
             vol.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, DEFAULT_URL)): str,
             vol.Required(CONF_TOKEN): TextSelector(TextSelectorConfig(type="password")),
-            vol.Required(CONF_PROFILE, default=(user_input or {}).get(CONF_PROFILE, DEFAULT_PROFILE)): _profile_selector(),
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
@@ -87,7 +77,6 @@ class OptionsFlow(config_entries.OptionsFlow):
                 return self.async_create_entry(data=user_input)
         cur = {**self.config_entry.options, **(user_input or {})}
         schema = vol.Schema({
-            vol.Required(CONF_PROFILE, default=cur.get(CONF_PROFILE, DEFAULT_PROFILE)): _profile_selector(),
             vol.Optional(CONF_MAPPING, default=cur.get(CONF_MAPPING, "")): TextSelector(TextSelectorConfig(multiline=True)),
             vol.Optional(CONF_BACKUP, default=cur.get(CONF_BACKUP, "")): str,
             vol.Optional(CONF_NAME_IGNORE, default=cur.get(CONF_NAME_IGNORE, "")): str,

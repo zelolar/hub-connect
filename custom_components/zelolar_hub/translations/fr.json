@@ -6,13 +6,11 @@
         "description": "Envoie l'état de cette installation au hub de supervision.",
         "data": {
           "url": "Adresse du hub",
-          "token": "Jeton de l'installation",
-          "profile": "Profil de l'installation"
+          "token": "Jeton de l'installation"
         },
         "data_description": {
           "url": "Adresse complète, en https, qui se termine par /api/heartbeat.php",
-          "token": "Jeton donné par le hub (Réglages > Ajouter un client / Nouveau jeton)",
-          "profile": "Dit au connecteur où lire les informations du mini PC, de la VM et du réseau"
+          "token": "Jeton donné par le hub (Réglages > Ajouter un client / Nouveau jeton)"
         }
       }
     },
@@ -31,14 +29,13 @@
       "init": {
         "title": "Réglages du connecteur",
         "data": {
-          "profile": "Profil de l'installation",
           "mapping": "Table personnalisée (JSON)",
           "backup_entities": "Capteurs de date de sauvegarde",
           "name_ignore": "Appareils à ne pas signaler hors ligne"
         },
         "data_description": {
-          "mapping": "Facultatif. Surcharge champ par champ le profil choisi (voir le README). Valeur null = retirer le champ.",
-          "backup_entities": "Facultatif. Identifiants d'entités séparés par des virgules. Vide = ceux du profil.",
+          "mapping": "Facultatif. Décrit les capteurs de l'installation par bloc (voir le README). Valeur null = retirer le champ.",
+          "backup_entities": "Facultatif. Identifiants d'entités séparés par des virgules. Vide = capteur de sauvegarde standard de HA.",
           "name_ignore": "Facultatif. Expression régulière sur le nom de l'appareil (téléviseurs, écrans…). Vide = valeur par défaut."
         }
       }
@@ -49,10 +46,14 @@
   },
   "entity": {
     "sensor": {
-      "last_send": {"name": "Dernier envoi"}
+      "last_send": {
+        "name": "Dernier envoi"
+      }
     },
     "switch": {
-      "orders": {"name": "Autoriser les ordres de mise à jour"}
+      "orders": {
+        "name": "Autoriser les ordres de mise à jour"
+      }
     }
   }
 }

@@ -7,7 +7,7 @@ Intégration Home Assistant qui envoie l'état d'une installation au hub de supe
 - versions de HA, de l'OS et du Supervisor, mises à jour disponibles ;
 - appareils entièrement hors ligne (les entités isolées, `browser_mod`, `mobile_app`, `music_assistant` et les téléviseurs sont ignorés) ;
 - âge de la dernière sauvegarde, heure de démarrage de HA ;
-- blocs facultatifs `host` (machine hôte), `vm` et `net` (réseau), lus selon le profil choisi.
+- blocs facultatifs `host` (machine hôte), `vm` et `net` (réseau), décrits par la table personnalisée de l'installation.
 
 Aucun secret n'est stocké dans le dépôt : l'adresse du hub et le jeton se saisissent dans l'interface de HA.
 
@@ -26,21 +26,13 @@ Le dépôt est public. Dans HA : Marketplace (HACS) > Dépôts personnalisés > 
 
 Sans Marketplace : copier le dossier `custom_components/zelolar_hub/` dans `config/custom_components/`, puis redémarrer HA.
 
-Ensuite : Réglages > Appareils et services > Ajouter une intégration > **ZeloLar Hub Connect**. Saisir l'adresse du hub (`https://…/api/heartbeat.php`), le jeton de l'installation et le profil. Le connecteur envoie un premier message pour vérifier le jeton.
+Ensuite : Réglages > Appareils et services > Ajouter une intégration > **ZeloLar Hub Connect**. Saisir l'adresse du hub (`https://…/api/heartbeat.php`) et le jeton de l'installation. Le connecteur envoie un premier message pour vérifier le jeton.
 
 Au premier démarrage, le premier envoi a lieu 60 secondes après le démarrage de HA.
 
-## Profils
-
-| Profil | Pour quoi |
-|---|---|
-| `none` | rien (envoi de base uniquement) |
-| `minipc_hyperv` | mini PC Windows avec VM Hyper-V, routeur UDR7 et modem ZTE (Casa Mar e Sol) |
-| `proxmox` | nœud Proxmox avec VM Home Assistant et routeur ASUS AX7501 (HA d'Aaron) |
-
 ## Table personnalisée
 
-Dans les réglages du connecteur, le champ **Table personnalisée (JSON)** surcharge le profil champ par champ. Une valeur `null` retire le champ.
+Sans réglage, le connecteur n'envoie que l'état de base (versions, mises à jour, appareils hors ligne, sauvegarde). Pour remonter la machine hôte, la VM et le réseau, le champ **Table personnalisée (JSON)** des réglages décrit les capteurs de l'installation. Une valeur `null` retire un champ.
 
 ```json
 {

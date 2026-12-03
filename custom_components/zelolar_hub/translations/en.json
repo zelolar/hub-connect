@@ -4,11 +4,13 @@
       "user": {
         "title": "ZeloLar Hub Connect",
         "description": "Sends this installation's status to the supervision hub.",
-        "data": {"url": "Hub address", "token": "Installation token", "profile": "Installation profile"},
+        "data": {
+          "url": "Hub address",
+          "token": "Installation token"
+        },
         "data_description": {
           "url": "Full https address ending in /api/heartbeat.php",
-          "token": "Token provided by the hub",
-          "profile": "Tells the connector where to read mini PC, VM and network information"
+          "token": "Token provided by the hub"
         }
       }
     },
@@ -18,24 +20,35 @@
       "cannot_connect": "The hub does not answer",
       "https_required": "The address must start with https://"
     },
-    "abort": {"single_instance_allowed": "The connector is already configured"}
+    "abort": {
+      "single_instance_allowed": "The connector is already configured"
+    }
   },
   "options": {
     "step": {
       "init": {
         "title": "Connector settings",
         "data": {
-          "profile": "Installation profile",
           "mapping": "Custom mapping (JSON)",
           "backup_entities": "Backup date sensors",
           "name_ignore": "Devices not to report offline"
         }
       }
     },
-    "error": {"invalid_json": "Invalid JSON (an object in braces is required)"}
+    "error": {
+      "invalid_json": "Invalid JSON (an object in braces is required)"
+    }
   },
   "entity": {
-    "sensor": {"last_send": {"name": "Last send"}},
-    "switch": {"orders": {"name": "Allow update orders"}}
+    "sensor": {
+      "last_send": {
+        "name": "Last send"
+      }
+    },
+    "switch": {
+      "orders": {
+        "name": "Allow update orders"
+      }
+    }
   }
 }

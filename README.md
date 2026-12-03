@@ -75,14 +75,6 @@ Champs reconnus par le hub :
 - **`vm`** : `n`, `st`, `cpu`, `ram_mb`, `ram_tot_mb`, `disk_gb`, `up_h`
 - **`net`** : `wan`, `gw`, `ip`, `lat`, `loss`, `drops`, `down`, `up`, `sp_down`, `sp_up`, `dev_on`, `dev_tot`, `dev_n`
 
-## Migration depuis le paquet YAML
-
-1. Installer et configurer le connecteur (la première version tourne en parallèle du paquet, sans conflit : le hub garde le dernier message reçu).
-2. Comparer l'affichage dans le hub pendant quelques heures.
-3. Supprimer `packages/…/hub_supervision.yaml` (REST, `input_datetime`, `input_text`, `input_boolean`, deux automatisations), puis recharger. L'interrupteur du connecteur remplace `input_boolean.hub_supervision_ordres`.
-
-Pendant la migration, garder un seul des deux ordres actifs : l'interrupteur du connecteur ou l'ancien `input_boolean`, pas les deux, pour éviter une double exécution.
-
 ## Développement
 
 Les tests de lecture des capteurs ne demandent pas Home Assistant :

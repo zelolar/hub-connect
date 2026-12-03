@@ -1,0 +1,25 @@
+name: Publier une version
+
+# Un tag vX.Y.Z crée la version GitHub, que le Marketplace (HACS) propose comme mise à jour.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Vérifier que le tag correspond au manifest
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('custom_components/zelolar_hub/manifest.json'))['version'])")
+          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != manifest v$v"; exit 1; }
+      - name: Archive
+        run: cd custom_components/zelolar_hub && zip -r ../../zelolar_hub.zip .
+      - name: Créer la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" zelolar_hub.zip --title "${GITHUB_REF_NAME}" --generate-notes

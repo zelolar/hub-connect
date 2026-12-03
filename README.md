@@ -90,3 +90,8 @@ Les tests de lecture des capteurs ne demandent pas Home Assistant :
 ```
 python3 -m unittest tests/test_mapping.py
 ```
+
+## Versions
+
+Numérotation `X.Y.Z` : le numéro est dans `manifest.json` (et `CONNECTOR_VERSION` dans `const.py`, identique). Pour publier :
+modifier ces deux numéros, valider, puis poser le tag `vX.Y.Z` ; GitHub crée la version et le Marketplace propose la mise à jour sous ce numéro.

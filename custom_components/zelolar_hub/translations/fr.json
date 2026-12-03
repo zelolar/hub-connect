@@ -1,0 +1,58 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ZeloLar Hub Connect",
+        "description": "Envoie l'état de cette installation au hub de supervision.",
+        "data": {
+          "url": "Adresse du hub",
+          "token": "Jeton de l'installation",
+          "profile": "Profil de l'installation"
+        },
+        "data_description": {
+          "url": "Adresse complète, en https, qui se termine par /api/heartbeat.php",
+          "token": "Jeton donné par le hub (Réglages > Ajouter un client / Nouveau jeton)",
+          "profile": "Dit au connecteur où lire les informations du mini PC, de la VM et du réseau"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Jeton refusé par le hub",
+      "disabled": "Cette installation est désactivée dans le hub",
+      "cannot_connect": "Le hub ne répond pas",
+      "https_required": "L'adresse doit commencer par https://"
+    },
+    "abort": {
+      "single_instance_allowed": "Le connecteur est déjà configuré"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Réglages du connecteur",
+        "data": {
+          "profile": "Profil de l'installation",
+          "mapping": "Table personnalisée (JSON)",
+          "backup_entities": "Capteurs de date de sauvegarde",
+          "name_ignore": "Appareils à ne pas signaler hors ligne"
+        },
+        "data_description": {
+          "mapping": "Facultatif. Surcharge champ par champ le profil choisi (voir le README). Valeur null = retirer le champ.",
+          "backup_entities": "Facultatif. Identifiants d'entités séparés par des virgules. Vide = ceux du profil.",
+          "name_ignore": "Facultatif. Expression régulière sur le nom de l'appareil (téléviseurs, écrans…). Vide = valeur par défaut."
+        }
+      }
+    },
+    "error": {
+      "invalid_json": "JSON invalide (il faut un objet entre accolades)"
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_send": {"name": "Dernier envoi"}
+    },
+    "switch": {
+      "orders": {"name": "Autoriser les ordres de mise à jour"}
+    }
+  }
+}

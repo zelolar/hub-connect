@@ -1,0 +1,22 @@
+"""Constantes de ZeloLar Hub Connect."""
+from __future__ import annotations
+
+DOMAIN = "zelolar_hub"
+CONNECTOR_VERSION = "0.1.0"   # à garder identique à manifest.json
+
+CONF_URL = "url"
+CONF_TOKEN = "token"
+CONF_PROFILE = "profile"
+CONF_MAPPING = "mapping"          # table personnalisée (JSON), surcharge le profil
+CONF_NAME_IGNORE = "name_ignore"  # expression régulière : appareils à ne pas signaler hors ligne
+CONF_BACKUP = "backup_entities"   # capteurs de date de sauvegarde (séparés par des virgules)
+
+DEFAULT_URL = "https://hub.maresol.casa/api/heartbeat.php"
+DEFAULT_PROFILE = "none"
+SEND_INTERVAL = 300        # secondes entre deux envois
+START_DELAY = 60           # secondes d'attente après le démarrage de HA avant le premier envoi
+RESULT_SETTLE = 25         # secondes entre la fin d'une installation et l'envoi du résultat
+MAX_COMMANDS = 3
+
+SIGNAL_UPDATE = f"{DOMAIN}_update"
+IGNORED_PLATFORMS = {"browser_mod", "mobile_app", "music_assistant"}

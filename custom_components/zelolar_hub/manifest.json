@@ -1,0 +1,13 @@
+{
+  "domain": "zelolar_hub",
+  "name": "ZeloLar Hub Connect",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/zelolar/hub-connect",
+  "integration_type": "service",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/zelolar/hub-connect/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

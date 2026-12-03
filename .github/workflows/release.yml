@@ -1,9 +1,12 @@
 name: Publier une version
 
-# Un tag vX.Y.Z crée la version GitHub, que le Marketplace (HACS) propose comme mise à jour.
+# Quand le numéro de version du manifest change sur main, GitHub crée la version vX.Y.Z
+# (zip + notes), que le Marketplace (HACS) propose comme mise à jour.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['custom_components/zelolar_hub/manifest.json']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,13 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Vérifier que le tag correspond au manifest
-        run: |
-          v=$(python3 -c "import json;print(json.load(open('custom_components/zelolar_hub/manifest.json'))['version'])")
-          [ "v$v" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != manifest v$v"; exit 1; }
-      - name: Archive
-        run: cd custom_components/zelolar_hub && zip -r ../../zelolar_hub.zip .
-      - name: Créer la version
+      - name: Lire la version
+        id: v
+        run: echo "v=$(python3 -c "import json;print(json.load(open('custom_components/zelolar_hub/manifest.json'))['version'])")" >> "$GITHUB_OUTPUT"
+      - name: Créer la version si elle n'existe pas
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" zelolar_hub.zip --title "${GITHUB_REF_NAME}" --generate-notes
+          V: ${{ steps.v.outputs.v }}
+        run: |
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V existe déjà"; exit 0; fi
+          cd custom_components/zelolar_hub && zip -r ../../zelolar_hub.zip . && cd ../..
+          gh release create "v$V" zelolar_hub.zip --target "$GITHUB_SHA" --title "v$V" --generate-notes

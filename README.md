@@ -93,5 +93,6 @@ python3 -m unittest tests/test_mapping.py
 
 ## Versions
 
-Numérotation `X.Y.Z` : le numéro est dans `manifest.json` (et `CONNECTOR_VERSION` dans `const.py`, identique). Pour publier :
-modifier ces deux numéros, valider, puis poser le tag `vX.Y.Z` ; GitHub crée la version et le Marketplace propose la mise à jour sous ce numéro.
+Numérotation `X.Y.Z` : le numéro est dans `manifest.json` (et `CONNECTOR_VERSION` dans `const.py`, identique).
+Pour publier : changer ces deux numéros et valider sur `main`. GitHub crée alors seul la version `vX.Y.Z`
+(zip et notes) et le Marketplace propose la mise à jour sous ce numéro.

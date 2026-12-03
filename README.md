@@ -22,10 +22,9 @@ L'interrupteur **Autoriser les ordres de mise à jour** est **coupé par défaut
 
 ## Installation
 
-HACS ne sait pas lire un dépôt GitHub privé (limite connue de HACS). Deux possibilités :
+Le dépôt est public. Dans HA : Marketplace (HACS) > Dépôts personnalisés > `https://github.com/zelolar/hub-connect`, catégorie Intégration, puis *Télécharger* et redémarrer HA.
 
-1. **Dépôt public** : HACS > Dépôts personnalisés > `https://github.com/zelolar/hub-connect`, catégorie Intégration.
-2. **Dépôt privé** : copier le dossier `custom_components/zelolar_hub/` dans `config/custom_components/` de l'installation (par l'administrateur), puis redémarrer HA.
+Sans Marketplace : copier le dossier `custom_components/zelolar_hub/` dans `config/custom_components/`, puis redémarrer HA.
 
 Ensuite : Réglages > Appareils et services > Ajouter une intégration > **ZeloLar Hub Connect**. Saisir l'adresse du hub (`https://…/api/heartbeat.php`), le jeton de l'installation et le profil. Le connecteur envoie un premier message pour vérifier le jeton.
 

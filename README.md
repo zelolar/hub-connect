@@ -7,7 +7,7 @@ Intégration Home Assistant qui envoie l'état d'une installation au hub de supe
 - versions de HA, de l'OS et du Supervisor, mises à jour disponibles ;
 - appareils entièrement hors ligne (les entités isolées, `browser_mod`, `mobile_app`, `music_assistant` et les téléviseurs sont ignorés) ;
 - âge de la dernière sauvegarde, heure de démarrage de HA ;
-- blocs facultatifs `host` (machine hôte), `vm` et `net` (réseau), décrits par la table personnalisée de l'installation.
+- blocs facultatifs `host` (machine hôte), `vm`, `net` (réseau) et `pwr` (alimentation : secteur ou batterie), décrits par la table personnalisée de l'installation.
 
 Aucun secret n'est stocké dans le dépôt : l'adresse du hub et le jeton se saisissent dans l'interface de HA.
 
@@ -68,6 +68,7 @@ Champs reconnus par le hub :
 - **`host`** : `n`, `st`, `cpu`, `ram`, `ram_gb`, `ram_tot_gb`, `disk`, `temp`, `ct`, `up_h`, `upd`
 - **`vm`** : `n`, `st`, `cpu`, `ram_mb`, `ram_tot_mb`, `disk_gb`, `up_h`
 - **`net`** : `wan`, `gw`, `ip`, `lat`, `loss`, `drops`, `down`, `up`, `sp_down`, `sp_up`, `dev_on`, `dev_tot`, `dev_n`
+- **`pwr`** : `grid` (1 = secteur présent, 0 = sur batterie/onduleur), `bat` (% de batterie), `aut` (autonomie en minutes). Le hub ne supervise pas le fournisseur d'électricité : pendant une coupure (et 20 min après), il n'alerte pas sur les appareils hors ligne et suspend les mises à jour et redémarrages. Exemple : `"pwr": {"grid": {"entity": "sensor.ups_status", "as": "bool", "true": ["ol", "ol chrg"]}, "bat": "sensor.ups_battery"}`
 
 ## Développement
 

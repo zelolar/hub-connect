@@ -132,7 +132,7 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
     }
     if boot_ts:
         payload["boot_ts"] = int(boot_ts)
-    for block in ("host", "vm", "net"):
+    for block in ("host", "vm", "net", "pwr"):
         spec = cfg["map"].get(block)
         if spec:
             data = resolve_block(spec, get, now)

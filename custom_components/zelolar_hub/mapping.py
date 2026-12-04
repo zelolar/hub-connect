@@ -100,7 +100,7 @@ def resolve(spec: Any, get: StateGetter, now_ts: float) -> Any:
 
 
 def resolve_block(block: dict, get: StateGetter, now_ts: float) -> dict:
-    """Résout tous les champs d'un bloc (host, vm ou net) et retire les valeurs absentes."""
+    """Résout tous les champs d'un bloc (host, vm, net ou pwr) et retire les valeurs absentes."""
     out = {}
     for field, spec in block.items():
         value = resolve(spec, get, now_ts)

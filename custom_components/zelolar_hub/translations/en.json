@@ -12,6 +12,14 @@
           "url": "Full https address ending in /api/heartbeat.php",
           "token": "Token provided by the hub"
         }
+      },
+      "reconfigure": {
+        "title": "Change the hub address",
+        "description": "Changes the address used to send data. Leave the token empty to keep the current one.",
+        "data": {
+          "url": "Hub address",
+          "token": "New token (optional)"
+        }
       }
     },
     "error": {
@@ -21,7 +29,8 @@
       "https_required": "The address must start with https://"
     },
     "abort": {
-      "single_instance_allowed": "The connector is already configured"
+      "single_instance_allowed": "The connector is already configured",
+      "reconfigure_successful": "Hub address updated"
     }
   },
   "options": {

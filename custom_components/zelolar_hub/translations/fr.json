@@ -12,6 +12,14 @@
           "url": "Adresse complète, en https, qui se termine par /api/heartbeat.php",
           "token": "Jeton donné par le hub (Réglages > Ajouter un client / Nouveau jeton)"
         }
+      },
+      "reconfigure": {
+        "title": "Changer l'adresse du hub",
+        "description": "Modifie l'adresse d'envoi. Laissez le jeton vide pour garder l'actuel.",
+        "data": {
+          "url": "Adresse du hub",
+          "token": "Nouveau jeton (facultatif)"
+        }
       }
     },
     "error": {
@@ -21,7 +29,8 @@
       "https_required": "L'adresse doit commencer par https://"
     },
     "abort": {
-      "single_instance_allowed": "Le connecteur est déjà configuré"
+      "single_instance_allowed": "Le connecteur est déjà configuré",
+      "reconfigure_successful": "Adresse du hub mise à jour"
     }
   },
   "options": {

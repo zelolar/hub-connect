@@ -28,6 +28,8 @@ Sans Marketplace : copier le dossier `custom_components/zelolar_hub/` dans `conf
 
 Ensuite : Réglages > Appareils et services > Ajouter une intégration > **ZeloLar Hub Connect**. Saisir l'adresse du hub (`https://…/api/heartbeat.php`) et le jeton de l'installation. Le connecteur envoie un premier message pour vérifier le jeton.
 
+Pour changer l'adresse du hub plus tard (ou le jeton) sans recréer l'intégration : Réglages > Appareils et services > ZeloLar Hub Connect > menu ⋮ > **Reconfigurer** (depuis la version 0.3.0).
+
 Au premier démarrage, le premier envoi a lieu 60 secondes après le démarrage de HA.
 
 ## Table personnalisée

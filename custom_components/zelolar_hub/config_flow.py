@@ -56,6 +56,27 @@ class ZeloLarHubConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         })
         return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
 
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None):
+        """Change l'adresse du hub (et, si on le souhaite, le jeton) sans recréer l'intégration."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url = user_input[CONF_URL].strip()
+            token = (user_input.get(CONF_TOKEN) or "").strip() or entry.data[CONF_TOKEN]
+            if not url.startswith("https://"):
+                errors[CONF_URL] = "https_required"
+            else:
+                err = await _validate(self.hass, url, token)
+                if err is None:
+                    self.hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_URL: url, CONF_TOKEN: token})
+                    return self.async_abort(reason="reconfigure_successful")
+                errors["base"] = err
+        schema = vol.Schema({
+            vol.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, entry.data[CONF_URL])): str,
+            vol.Optional(CONF_TOKEN): TextSelector(TextSelectorConfig(type="password")),
+        })
+        return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)
+
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: config_entries.ConfigEntry) -> config_entries.OptionsFlow:

@@ -11,7 +11,7 @@ CONF_MAPPING = "mapping"          # table personnalisée (JSON), surcharge le pr
 CONF_NAME_IGNORE = "name_ignore"  # expression régulière : appareils à ne pas signaler hors ligne
 CONF_BACKUP = "backup_entities"   # capteurs de date de sauvegarde (séparés par des virgules)
 
-DEFAULT_URL = "https://hub.maresol.casa/api/heartbeat.php"
+DEFAULT_URL = "https://hub.zelolar.app/api/heartbeat.php"
 DEFAULT_PROFILE = "none"
 SEND_INTERVAL = 300        # secondes entre deux envois
 START_DELAY = 60           # secondes d'attente après le démarrage de HA avant le premier envoi

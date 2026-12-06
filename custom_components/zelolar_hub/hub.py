@@ -14,6 +14,7 @@ from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.start import async_at_started
@@ -231,6 +232,18 @@ class HubConnector:
                     except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
                         _LOGGER.warning("Accès administrateur (%s) impossible : %s", action, err)
                         ok = False
+                    self.results = (self.results + [{"id": cid, "ok": ok}])[-3:]
+                    await self._save()
+                    await self.async_send()
+                elif action == "ignore_repair":
+                    dom, iid = str(cmd.get("domain") or ""), str(cmd.get("issue_id") or "")
+                    ok = False
+                    try:
+                        if ir.async_get(self.hass).async_get_issue(dom, iid) is not None:
+                            ir.async_ignore_issue(self.hass, dom, iid, True)
+                            ok = True
+                    except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
+                        _LOGGER.warning("Correction %s/%s non ignorée : %s", dom, iid, err)
                     self.results = (self.results + [{"id": cid, "ok": ok}])[-3:]
                     await self._save()
                     await self.async_send()

@@ -105,7 +105,7 @@ def _repairs(hass: HomeAssistant, titles: dict[tuple[str, str], str]) -> list[di
             ph = ", ".join(str(v) for v in list((i.translation_placeholders or {}).values())[:2])
             key = str(i.translation_key or i.issue_id).replace("_", " ")
             text = f"{key} ({ph})" if ph else key
-        out.append({"d": i.domain[:30], "s": sev, "t": f"{i.domain} · {text}"[:100]})
+        out.append({"d": i.domain[:30], "s": sev, "t": f"{i.domain} · {text}"[:100], "i": str(i.issue_id)[:120]})
     order = {"critical": 0, "error": 1, "warning": 2}
     out.sort(key=lambda r: order.get(r["s"], 3))
     return out[:10]

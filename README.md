@@ -7,6 +7,7 @@ Intégration Home Assistant qui envoie l'état d'une installation au hub de supe
 - versions de HA, de l'OS et du Supervisor, mises à jour disponibles ;
 - appareils entièrement hors ligne (les entités isolées, `browser_mod`, `mobile_app`, `music_assistant` et les téléviseurs sont ignorés) ;
 - âge de la dernière sauvegarde, heure de démarrage de HA ;
+- les corrections ouvertes de HA (Réglages > Corrections), hors celles ignorées (depuis la version 0.5.0) ;
 - blocs facultatifs `host` (machine hôte), `vm`, `net` (réseau) et `pwr` (alimentation : secteur ou batterie), décrits par la table personnalisée de l'installation.
 
 Aucun secret n'est stocké dans le dépôt : l'adresse du hub et le jeton se saisissent dans l'interface de HA.

@@ -7,7 +7,8 @@ from typing import Any
 
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from .const import CONNECTOR_VERSION, IGNORED_PLATFORMS
@@ -67,6 +68,49 @@ def _offline_devices(hass: HomeAssistant, name_ignore: str) -> list[str]:
     return names
 
 
+async def repair_titles(hass: HomeAssistant) -> dict[tuple[str, str], str]:
+    """Titres des corrections ouvertes, dans la langue de HA (comme dans Réglages > Corrections)."""
+    out: dict[tuple[str, str], str] = {}
+    issues = [i for i in ir.async_get(hass).issues.values() if _repair_open(i)]
+    for domain in {i.domain for i in issues}:
+        try:
+            tr = await async_get_translations(hass, hass.config.language, "issues", [domain])
+        except Exception:  # noqa: BLE001 - un titre manquant ne doit jamais bloquer l'envoi
+            continue
+        for i in issues:
+            if i.domain != domain:
+                continue
+            raw = tr.get(f"component.{domain}.issues.{i.translation_key or i.issue_id}.title")
+            if raw:
+                try:
+                    out[(domain, i.issue_id)] = raw.format(**(i.translation_placeholders or {}))
+                except (KeyError, IndexError, ValueError):
+                    out[(domain, i.issue_id)] = raw
+    return out
+
+
+def _repair_open(issue: Any) -> bool:
+    """Correction active et non ignorée."""
+    return bool(getattr(issue, "active", True)) and getattr(issue, "dismissed_version", None) is None
+
+
+def _repairs(hass: HomeAssistant, titles: dict[tuple[str, str], str]) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for i in ir.async_get(hass).issues.values():
+        if not _repair_open(i):
+            continue
+        sev = getattr(i.severity, "value", str(i.severity or "warning"))
+        text = titles.get((i.domain, i.issue_id))
+        if not text:
+            ph = ", ".join(str(v) for v in list((i.translation_placeholders or {}).values())[:2])
+            key = str(i.translation_key or i.issue_id).replace("_", " ")
+            text = f"{key} ({ph})" if ph else key
+        out.append({"d": i.domain[:30], "s": sev, "t": f"{i.domain} · {text}"[:100]})
+    order = {"critical": 0, "error": 1, "warning": 2}
+    out.sort(key=lambda r: order.get(r["s"], 3))
+    return out[:10]
+
+
 def _backup_age_h(hass: HomeAssistant, entities: list[str], boot_ts: float | None, now: float) -> float | None:
     """Âge de la dernière sauvegarde, en heures. Après un démarrage, un capteur encore indisponible ne déclenche pas d'alerte."""
     best = 0.0
@@ -88,7 +132,8 @@ def _backup_age_h(hass: HomeAssistant, entities: list[str], boot_ts: float | Non
     return round((now - best) / 3600, 1)
 
 
-def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float | None, results: list[dict]) -> dict[str, Any]:
+def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float | None, results: list[dict],
+                  titles: dict[tuple[str, str], str] | None = None) -> dict[str, Any]:
     """Message complet. Les valeurs absentes sont retirées : le hub n'affiche que ce qu'il reçoit."""
     cfg = effective_config(options)
     now = time.time()
@@ -129,6 +174,7 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
         "unavailable": len(offline),
         "offline": offline[:12],
         "backup_age_h": _backup_age_h(hass, cfg["backup"], boot_ts, now),
+        "repairs": _repairs(hass, titles or {}),
     }
     if boot_ts:
         payload["boot_ts"] = int(boot_ts)

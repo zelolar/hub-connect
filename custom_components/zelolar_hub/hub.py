@@ -20,7 +20,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
-from .payload import build_payload
+from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
 _UPDATE_ID = re.compile(r"^update\.[a-z0-9_]{1,80}$")
@@ -101,7 +101,7 @@ class HubConnector:
     async def async_send(self) -> None:
         """Envoie l'état. Les ordres reçus sont exécutés en tâche de fond."""
         async with self._lock:
-            payload = build_payload(self.hass, options_from_entry(self.entry), self.boot_ts, self.results)
+            payload = build_payload(self.hass, options_from_entry(self.entry), self.boot_ts, self.results, await repair_titles(self.hass))
             headers = {"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}
             commands: list[dict] = []
             try:

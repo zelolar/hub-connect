@@ -8,6 +8,7 @@ Intégration Home Assistant qui envoie l'état d'une installation au hub de supe
 - appareils entièrement hors ligne (les entités isolées, `browser_mod`, `mobile_app`, `music_assistant` et les téléviseurs sont ignorés) ;
 - âge de la dernière sauvegarde, heure de démarrage de HA ;
 - les corrections ouvertes de HA (Réglages > Corrections), hors celles ignorées (depuis la version 0.5.0) ;
+- depuis la version 0.7.0, quand un technicien clique « Ouvrir HA » dans le hub, un compte administrateur temporaire (`zl-…`, 1 h) est créé puis supprimé automatiquement. Le connecteur interroge le hub toutes les 30 secondes pour cela ; il faut que l'interrupteur « autoriser les ordres » soit activé ;
 - blocs facultatifs `host` (machine hôte), `vm`, `net` (réseau) et `pwr` (alimentation : secteur ou batterie), décrits par la table personnalisée de l'installation.
 
 Aucun secret n'est stocké dans le dépôt : l'adresse du hub et le jeton se saisissent dans l'interface de HA.

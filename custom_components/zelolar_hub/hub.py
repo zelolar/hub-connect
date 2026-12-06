@@ -10,6 +10,7 @@ from datetime import timedelta
 from typing import Any
 
 import aiohttp
+from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -24,6 +25,8 @@ from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
 _UPDATE_ID = re.compile(r"^update\.[a-z0-9_]{1,80}$")
+_ACCESS_LOGIN = re.compile(r"^zl-[a-f0-9]{6,12}$")   # comptes temporaires créés par le hub : rien d'autre n'est jamais supprimé
+MAX_ACCESS_TTL = 7200
 
 
 def options_from_entry(entry: ConfigEntry) -> dict[str, Any]:
@@ -55,6 +58,7 @@ class HubConnector:
         self._cmd_lock = asyncio.Lock()      # les ordres s'exécutent l'un après l'autre
         self.boot_ts: float = time.time()
         self.results: list[dict] = []
+        self.grants: dict[str, dict[str, Any]] = {}   # login -> {user_id, expires}
         self.orders_enabled = False
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self._unsubs: list = []
@@ -63,6 +67,7 @@ class HubConnector:
         data = await self._store.async_load() or {}
         self.orders_enabled = bool(data.get("orders", False))
         self.results = list(data.get("results", []))[-3:]
+        self.grants = {k: v for k, v in (data.get("grants") or {}).items() if _ACCESS_LOGIN.match(k) and isinstance(v, dict)}
         # Au démarrage de HA : nouvelle heure de démarrage. Après un simple rechargement : on garde l'ancienne.
         if self.hass.state == CoreState.running and data.get("boot"):
             self.boot_ts = float(data["boot"])
@@ -71,7 +76,7 @@ class HubConnector:
             await self._save()
 
     async def _save(self) -> None:
-        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:]})
+        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants})
 
     async def async_set_orders(self, enabled: bool) -> None:
         self.orders_enabled = enabled
@@ -98,8 +103,56 @@ class HubConnector:
     async def _tick(self, _now) -> None:
         await self.async_send()
 
+    async def _expire_grants(self) -> None:
+        """Supprime les accès administrateur temporaires échus (aussi après un redémarrage de HA)."""
+        for login, g in list(self.grants.items()):
+            if float(g.get("expires", 0)) <= time.time():
+                await self._revoke_admin(login)
+
+    async def _revoke_admin(self, login: str) -> bool:
+        """Supprime un compte temporaire créé par le hub (jamais un autre)."""
+        if not _ACCESS_LOGIN.match(login):
+            return False
+        g = self.grants.pop(login, None)
+        try:
+            prov = next((p for p in self.hass.auth.auth_providers if p.type == "homeassistant"), None)
+            if g and g.get("user_id"):
+                user = await self.hass.auth.async_get_user(g["user_id"])
+                if user is not None and not user.is_owner:
+                    await self.hass.auth.async_remove_user(user)
+            if prov is not None:
+                await prov.async_initialize()
+                try:
+                    await prov.async_remove_auth(login)
+                except Exception:  # noqa: BLE001 - déjà supprimé avec l'utilisateur
+                    pass
+        finally:
+            await self._save()
+        return True
+
+    async def _grant_admin(self, login: str, password: str, ttl: int) -> bool:
+        """Crée un compte administrateur temporaire (nom et mot de passe fournis par le hub)."""
+        if not _ACCESS_LOGIN.match(login) or len(password) < 16 or login in self.grants:
+            return False
+        prov = next((p for p in self.hass.auth.auth_providers if p.type == "homeassistant"), None)
+        if prov is None:
+            return False
+        await prov.async_initialize()
+        await prov.async_add_auth(login, password)
+        creds = await prov.async_get_or_create_credentials({"username": login})
+        user = await self.hass.auth.async_create_user(f"ZeloLar {login}", group_ids=[GROUP_ID_ADMIN])
+        await self.hass.auth.async_link_user(user, creds)
+        self.grants[login] = {"user_id": user.id, "expires": time.time() + max(300, min(ttl, MAX_ACCESS_TTL))}
+        await self._save()
+        self._unsubs.append(async_call_later(self.hass, max(300, min(ttl, MAX_ACCESS_TTL)) + 5, self._expire_cb))
+        return True
+
+    async def _expire_cb(self, _now) -> None:
+        await self._expire_grants()
+
     async def async_send(self) -> None:
         """Envoie l'état. Les ordres reçus sont exécutés en tâche de fond."""
+        await self._expire_grants()
         async with self._lock:
             payload = build_payload(self.hass, options_from_entry(self.entry), self.boot_ts, self.results, await repair_titles(self.hass))
             headers = {"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}
@@ -150,6 +203,19 @@ class HubConnector:
                     self.results = (self.results + [{"id": cid, "ok": not (after and after.state == "on")}])[-3:]
                     await self._save()
                     await asyncio.sleep(RESULT_SETTLE)
+                    await self.async_send()
+                elif action in ("grant_admin", "revoke_admin"):
+                    login = str(cmd.get("login") or "")
+                    try:
+                        if action == "grant_admin":
+                            ok = await self._grant_admin(login, str(cmd.get("password") or ""), int(cmd.get("ttl") or 3600))
+                        else:
+                            ok = await self._revoke_admin(login)
+                    except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
+                        _LOGGER.warning("Accès administrateur (%s) impossible : %s", action, err)
+                        ok = False
+                    self.results = (self.results + [{"id": cid, "ok": ok}])[-3:]
+                    await self._save()
                     await self.async_send()
                 elif action == "restart":
                     await self.hass.services.async_call("homeassistant", "restart", blocking=False)

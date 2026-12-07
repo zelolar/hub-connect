@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
 
 from .const import DOMAIN
 from .hub import HubConnector
 
 PLATFORMS = ["sensor", "switch"]
+SERVICE_PACKAGE = "telecharger_package"
+
+
+async def _service_package(call: ServiceCall) -> dict:
+    """Télécharge le package d'installation de chaque connecteur configuré. Aucun fichier n'est activé."""
+    hass = call.hass
+    return {entry_id: await hub.async_fetch_package() for entry_id, hub in hass.data.get(DOMAIN, {}).items()}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -17,6 +24,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_reload))
     hub.start()
+    if not hass.services.has_service(DOMAIN, SERVICE_PACKAGE):
+        hass.services.async_register(DOMAIN, SERVICE_PACKAGE, _service_package, supports_response=SupportsResponse.OPTIONAL)
     return True
 
 

@@ -22,6 +22,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
+from .package import PackageError, async_fetch_package
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
@@ -61,6 +62,7 @@ class HubConnector:
         self.results: list[dict] = []
         self.grants: dict[str, dict[str, Any]] = {}   # login -> {user_id, expires}
         self.orders_enabled = False
+        self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self._unsubs: list = []
 
@@ -68,6 +70,7 @@ class HubConnector:
         data = await self._store.async_load() or {}
         self.orders_enabled = bool(data.get("orders", False))
         self.results = list(data.get("results", []))[-3:]
+        self.package = data.get("package") if isinstance(data.get("package"), dict) else {}
         self.grants = {k: v for k, v in (data.get("grants") or {}).items() if _ACCESS_LOGIN.match(k) and isinstance(v, dict)}
         # Au démarrage de HA : nouvelle heure de démarrage. Après un simple rechargement : on garde l'ancienne.
         if self.hass.state == CoreState.running and data.get("boot"):
@@ -77,12 +80,24 @@ class HubConnector:
             await self._save()
 
     async def _save(self) -> None:
-        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants})
+        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants, "package": self.package})
 
     async def async_set_orders(self, enabled: bool) -> None:
         self.orders_enabled = enabled
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def async_fetch_package(self) -> dict[str, Any]:
+        """Service « telecharger_package » : récupère le package choisi par le hub d'après les packs achetés. N'active rien."""
+        try:
+            self.package = await async_fetch_package(self.hass, async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
+            out = {"ok": True, **self.package}
+        except PackageError as err:
+            out = {"ok": False, "error": str(err)}
+            self.package = {**self.package, "error": str(err), "error_ts": int(time.time())}
+        await self._save()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        return out
 
     @callback
     def start(self) -> None:

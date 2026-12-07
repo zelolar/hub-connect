@@ -1,0 +1,110 @@
+"""Package d'installation : téléchargé depuis le hub (jeton de l'installation) et déposé dans /config/zelolar_package/, sans rien activer."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import logging
+import shutil
+import time
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.parse import urljoin
+
+import aiohttp
+
+_LOGGER = logging.getLogger(__name__)
+MAX_ZIP = 20 * 1024 * 1024          # taille maximale du zip
+MAX_FILES = 1500
+MAX_UNPACKED = 80 * 1024 * 1024     # taille maximale après décompression
+FOLDER = "zelolar_package"
+
+
+class PackageError(Exception):
+    """Échec lisible : message affiché dans le résultat du service."""
+
+
+def package_url(heartbeat_url: str) -> str:
+    """Adresse de api/package.php, à côté de api/heartbeat.php."""
+    if heartbeat_url.endswith("heartbeat.php"):
+        return heartbeat_url[: -len("heartbeat.php")] + "package.php"
+    return urljoin(heartbeat_url, "package.php")
+
+
+def safe_extract(data: bytes, dest: Path) -> int:
+    """Décompresse le zip dans dest en refusant chemins absolus, « .. », liens et zip trop gros. Renvoie le nombre de fichiers."""
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as err:
+        raise PackageError("zip illisible") from err
+    infos = zf.infolist()
+    if not infos or len(infos) > MAX_FILES:
+        raise PackageError("nombre de fichiers invalide")
+    if sum(i.file_size for i in infos) > MAX_UNPACKED:
+        raise PackageError("package trop volumineux une fois décompressé")
+    root = dest.resolve()
+    count = 0
+    for info in infos:
+        name = info.filename
+        p = PurePosixPath(name)
+        if p.is_absolute() or ".." in p.parts or "\\" in name or ((info.external_attr >> 16) & 0o170000) == 0o120000:
+            raise PackageError(f"chemin refusé : {name}")
+        target = (root / Path(*p.parts)).resolve()
+        if root != target and root not in target.parents:
+            raise PackageError(f"chemin refusé : {name}")
+        if info.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(zf.read(info))
+        count += 1
+    return count
+
+
+def install_files(data: bytes, base: Path, name: str) -> tuple[Path, int]:
+    """Dépose le package dans base/<nom sans .zip> (remplace l'ancien dépôt du même nom), jamais ailleurs."""
+    stem = name[:-4] if name.endswith(".zip") else name
+    if not stem or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+-" for c in stem):
+        raise PackageError("nom de package invalide")
+    base.mkdir(parents=True, exist_ok=True)
+    tmp = base / f".{stem}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        n = safe_extract(data, tmp)
+        final = base / stem
+        shutil.rmtree(final, ignore_errors=True)
+        tmp.rename(final)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return final, n
+
+
+async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> dict[str, Any]:
+    """Télécharge et dépose le package de cette installation. Ne l'active jamais : l'installateur relit CHECKLIST.md puis copie à la main."""
+    url = package_url(heartbeat_url)
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with session.get(url, params={"info": "1"}, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as r:
+            info = await r.json(content_type=None) if r.status == 200 else {}
+            if r.status != 200 or not isinstance(info, dict) or not info.get("ok"):
+                msg = info.get("error") if isinstance(info, dict) else None
+                raise PackageError(msg or f"hub : HTTP {r.status}")
+        if int(info.get("size", 0)) > MAX_ZIP:
+            raise PackageError("package trop volumineux")
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=120)) as r:
+            if r.status != 200:
+                raise PackageError(f"téléchargement refusé : HTTP {r.status}")
+            data = await r.content.read(MAX_ZIP + 1)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise PackageError(f"hub injoignable ({type(err).__name__})") from err
+    if len(data) > MAX_ZIP:
+        raise PackageError("package trop volumineux")
+    sha = hashlib.sha256(data).hexdigest()
+    if sha != str(info.get("sha256", "")).lower():
+        raise PackageError("somme de contrôle différente : package refusé")
+    name = str(info.get("name", ""))
+    final, count = await hass.async_add_executor_job(install_files, data, Path(hass.config.path(FOLDER)), name)
+    result = {"name": name, "sha256": sha, "files": count, "path": str(final), "ts": int(time.time()), "modules": list(info.get("modules") or [])}
+    _LOGGER.info("Package %s déposé dans %s (%d fichiers), rien n'est activé", name, final, count)
+    return result

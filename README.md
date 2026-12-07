@@ -85,3 +85,9 @@ python3 -m unittest tests/test_mapping.py
 Numérotation `X.Y.Z` : le numéro est dans `manifest.json` (et `CONNECTOR_VERSION` dans `const.py`, identique).
 Pour publier : changer ces deux numéros et valider sur `main`. GitHub crée alors seul la version `vX.Y.Z`
 (zip et notes) et le Marketplace propose la mise à jour sous ce numéro.
+
+## Package d'installation (service `zelolar_hub.telecharger_package`)
+
+Le service télécharge depuis le hub (`/api/package.php`, jeton de l'installation) le package choisi d'après les packs achetés par le client, vérifie sa somme de contrôle
+et le dépose dans `/config/zelolar_package/<nom>/` (CHECKLIST.md, config, vues). **Rien n'est activé** : l'installateur relit la checklist puis copie à la main.
+Le résultat (nom, modules, date) apparaît dans les attributs du capteur « Dernier envoi » (`package`). Chemins hors dossier, liens et zip trop gros sont refusés.

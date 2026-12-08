@@ -52,6 +52,9 @@
     "sensor": {
       "last_send": {
         "name": "Last send"
+      },
+      "install_state": {
+        "name": "Package installation"
       }
     },
     "switch": {

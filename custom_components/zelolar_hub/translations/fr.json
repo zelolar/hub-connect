@@ -57,6 +57,9 @@
     "sensor": {
       "last_send": {
         "name": "Dernier envoi"
+      },
+      "install_state": {
+        "name": "Installation du package"
       }
     },
     "switch": {

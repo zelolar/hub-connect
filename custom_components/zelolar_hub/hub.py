@@ -66,6 +66,7 @@ class HubConnector:
         self.orders_enabled = False
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
+        self.install: dict[str, Any] = {"state": "inactif", "detail": None, "ts": None}   # avancement de l'installation du package
         self._unsubs: list = []
 
     async def async_load(self) -> None:
@@ -109,7 +110,28 @@ class HubConnector:
         except (PackageError, OSError) as err:
             return {"ok": False, "error": str(err)}
 
+    def _set_install(self, state: str, detail: str | None = None) -> None:
+        """Avancement visible dans Home Assistant (capteur « Installation du package »)."""
+        self.install = {"state": state, "detail": detail, "ts": int(time.time())}
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
     async def async_install_package(self, restart: bool = False) -> dict[str, Any]:
+        """Enveloppe : suit l'avancement, quel que soit le résultat."""
+        if self.install["state"] == "en cours":
+            return {"ok": False, "error": "une installation est déjà en cours"}
+        self._set_install("en cours", "sauvegarde et copie des fichiers")
+        try:
+            res = await self._install_package(restart)
+        except Exception as err:   # noqa: BLE001
+            self._set_install("erreur", f"{type(err).__name__}: {err}")
+            raise
+        if res.get("ok"):
+            self._set_install("redémarrage en cours" if restart else "installé : redémarrer HA", res.get("note"))
+        else:
+            self._set_install("annulé" if res.get("annule") else "erreur", res.get("error"))
+        return res
+
+    async def _install_package(self, restart: bool = False) -> dict[str, Any]:
         """Service « installer_package » : copie le package déposé dans /config (voir install.py), valide la configuration, annule si elle est invalide.
         Uniquement sur appel explicite ; sans package déposé (installations existantes) : refus, rien n'est touché."""
         name = str(self.package.get("name", ""))
@@ -125,6 +147,7 @@ class HubConnector:
             res = await self.hass.async_add_executor_job(prepare_install, cfg_dir, name, deps)
         except (PackageError, OSError) as err:
             return {"ok": False, "error": str(err)}
+        self._set_install("en cours", "validation de la configuration")
         errors = await self._check_config(bool(deps))
         if errors:
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))

@@ -18,7 +18,8 @@ def device_info(entry: ConfigEntry) -> DeviceInfo:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    async_add_entities([LastSendSensor(hass.data[DOMAIN][entry.entry_id], entry)])
+    hub = hass.data[DOMAIN][entry.entry_id]
+    async_add_entities([LastSendSensor(hub, entry), InstallStateSensor(hub, entry)])
 
 
 class LastSendSensor(SensorEntity):
@@ -38,6 +39,34 @@ class LastSendSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         return {"error": self._hub.last["error"], "ts": self._hub.last["ts"], "commands": self._hub.last["commands"], "package": self._hub.package or None}
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh))
+
+    @callback
+    def _refresh(self) -> None:
+        self.async_write_ha_state()
+
+
+class InstallStateSensor(SensorEntity):
+    """Avancement de l'installation du package : inactif, en cours, installé : redémarrer HA, annulé ou erreur."""
+    _attr_has_entity_name = True
+    _attr_translation_key = "install_state"
+    _attr_icon = "mdi:package-variant-closed-check"
+    _attr_should_poll = False
+
+    def __init__(self, hub: HubConnector, entry: ConfigEntry) -> None:
+        self._hub = hub
+        self._attr_unique_id = f"{entry.entry_id}_install_state"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def native_value(self) -> str:
+        return self._hub.install["state"]
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"detail": self._hub.install["detail"], "ts": self._hub.install["ts"], "package": self._hub.package.get("name")}
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh))

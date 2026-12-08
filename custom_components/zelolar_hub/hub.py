@@ -28,7 +28,7 @@ from .package import PackageError, PackageNone, activate_dashboard, async_fetch_
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
-BASE_V = 2   # version de la liste des intégrations de base (System Monitor, Uptime, Ping, Speedtest)
+BASE_V = 3   # version de la liste des intégrations de base (System Monitor, Uptime, Ping, Speedtest, Met.no pour la météo)
 _UPDATE_ID = re.compile(r"^update\.[a-z0-9_]{1,80}$")
 _ACCESS_LOGIN = re.compile(r"^zl-[a-f0-9]{6,12}$")   # comptes temporaires créés par le hub : rien d'autre n'est jamais supprimé
 MAX_ACCESS_TTL = 7200
@@ -179,7 +179,9 @@ class HubConnector:
         Au mieux : une erreur ici ne fait jamais échouer l'installation. Les entités sont reliées ensuite par l'auto-détection du socle."""
         from homeassistant.config_entries import SOURCE_USER
         faits: list[str] = []
-        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {})):
+        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}),
+                                ("met", {"name": "Maison", "latitude": self.hass.config.latitude, "longitude": self.hass.config.longitude,
+                                         "elevation": int(self.hass.config.elevation or 0)})):
             try:
                 if self.hass.config_entries.async_entries(domaine):
                     continue

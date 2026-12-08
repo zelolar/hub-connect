@@ -1,0 +1,49 @@
+"""Bouton « Installer le package ZeloLar » : visible seulement si le hub a fourni un package pour cette installation. L'appui est la confirmation."""
+from __future__ import annotations
+
+from homeassistant.components.button import ButtonEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import DOMAIN, SIGNAL_UPDATE
+from .hub import HubConnector
+from .sensor import device_info
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
+    async_add_entities([InstallPackageButton(hass.data[DOMAIN][entry.entry_id], entry)])
+
+
+class InstallPackageButton(ButtonEntity):
+    _attr_has_entity_name = True
+    _attr_translation_key = "install_package"
+    _attr_icon = "mdi:package-down"
+    _attr_should_poll = False
+
+    def __init__(self, hub: HubConnector, entry: ConfigEntry) -> None:
+        self._hub = hub
+        self._attr_unique_id = f"{entry.entry_id}_install_package"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def available(self) -> bool:
+        return bool(self._hub.package.get("name")) and bool(self._hub.package.get("sha256"))
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"package": self._hub.package.get("name"), "installe_ts": self._hub.package.get("installed_ts")}
+
+    async def async_press(self) -> None:
+        """Installe sans redémarrer ; le résultat (fichiers, conflits, sauvegarde) est dans le journal et l'attribut du capteur « Dernier envoi »."""
+        res = await self._hub.async_install_package(False)
+        self._hub.package = {**self._hub.package, "install_result": {k: res.get(k) for k in ("ok", "error", "note", "sauvegarde", "conflits", "secrets_ajoutes")}}
+        await self._hub._save()   # noqa: SLF001
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh))
+
+    @callback
+    def _refresh(self) -> None:
+        self.async_write_ha_state()

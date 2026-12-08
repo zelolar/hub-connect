@@ -58,6 +58,11 @@
       "orders": {
         "name": "Allow update orders"
       }
+    },
+    "button": {
+      "install_package": {
+        "name": "Install the ZeloLar package"
+      }
     }
   }
 }

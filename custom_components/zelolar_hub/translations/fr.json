@@ -63,6 +63,11 @@
       "orders": {
         "name": "Autoriser les ordres de mise à jour"
       }
+    },
+    "button": {
+      "install_package": {
+        "name": "Installer le package ZeloLar"
+      }
     }
   }
 }

@@ -23,6 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
+from .install import DEPENDANCES, async_download_dependency, prepare_install, rollback
 from .package import PackageError, PackageNone, activate_dashboard, async_fetch_package
 from .payload import build_payload, repair_titles
 
@@ -107,6 +108,50 @@ class HubConnector:
             return {"ok": True, **res}
         except (PackageError, OSError) as err:
             return {"ok": False, "error": str(err)}
+
+    async def async_install_package(self, restart: bool = False) -> dict[str, Any]:
+        """Service « installer_package » : copie le package déposé dans /config (voir install.py), valide la configuration, annule si elle est invalide.
+        Uniquement sur appel explicite ; sans package déposé (installations existantes) : refus, rien n'est touché."""
+        name = str(self.package.get("name", ""))
+        if not name or self.package.get("error") and not self.package.get("sha256"):
+            return {"ok": False, "error": "aucun package pour cette installation : rien à installer"}
+        cfg_dir = Path(self.hass.config.config_dir)
+        session = async_get_clientsession(self.hass)
+        try:
+            deps = {}
+            for nom, repo in DEPENDANCES.items():
+                if not (cfg_dir / "custom_components" / nom).is_dir():
+                    deps[nom] = await async_download_dependency(session, repo)
+            res = await self.hass.async_add_executor_job(prepare_install, cfg_dir, name, deps)
+        except (PackageError, OSError) as err:
+            return {"ok": False, "error": str(err)}
+        errors = await self._check_config(bool(deps))
+        if errors:
+            await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
+            return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
+        res["redemarrage"] = bool(restart)
+        res["ok"] = True
+        self.package = {**self.package, "installed_ts": int(time.time())}
+        await self._save()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        if restart:
+            await self.hass.services.async_call("homeassistant", "restart", blocking=False)
+        else:
+            res["note"] = "redémarrer Home Assistant pour activer le package"
+        return res
+
+    async def _check_config(self, ignore_new_integrations: bool) -> list[str]:
+        """Valide /config tel qu'il est maintenant sur le disque. Les intégrations qu'on vient d'ajouter ne sont connues qu'après redémarrage : leurs erreurs « introuvable » sont ignorées."""
+        from homeassistant.helpers.check_config import async_check_ha_config_file
+        result = await async_check_ha_config_file(self.hass)
+        out = []
+        for e in getattr(result, "errors", []) or []:
+            msg = str(getattr(e, "message", e))
+            low = msg.lower()
+            if ignore_new_integrations and ("pyscript" in low or "alert2" in low) and ("integration" in low or "not found" in low or "no longer" in low):
+                continue
+            out.append(msg)
+        return out
 
     @callback
     def start(self) -> None:

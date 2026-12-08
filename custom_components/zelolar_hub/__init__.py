@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 
 from .const import DOMAIN
 from .hub import HubConnector
 
-PLATFORMS = ["sensor", "switch"]
+PLATFORMS = ["sensor", "switch", "button"]
 SERVICE_PACKAGE = "telecharger_package"
 SERVICE_DASHBOARD = "activer_dashboard"
+SERVICE_INSTALL = "installer_package"
 
 
 async def _service_package(call: ServiceCall) -> dict:
@@ -23,6 +25,14 @@ async def _service_dashboard(call: ServiceCall) -> dict:
     return {entry_id: await hub.async_activate_dashboard() for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
 
 
+async def _service_install(call: ServiceCall) -> dict:
+    """Installe le package déposé (sauvegarde, validation, retour arrière). Exige confirmer: true ; redemarrer: true pour redémarrer ensuite."""
+    if call.data.get("confirmer") is not True:
+        raise ServiceValidationError("confirmer: true est obligatoire : l'installation modifie /config (sauvegarde dans /config/zelolar_backup)")
+    restart = call.data.get("redemarrer") is True
+    return {entry_id: await hub.async_install_package(restart) for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub = HubConnector(hass, entry)
     await hub.async_load()
@@ -34,6 +44,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, SERVICE_PACKAGE, _service_package, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_DASHBOARD):
         hass.services.async_register(DOMAIN, SERVICE_DASHBOARD, _service_dashboard, supports_response=SupportsResponse.OPTIONAL)
+    if not hass.services.has_service(DOMAIN, SERVICE_INSTALL):
+        hass.services.async_register(DOMAIN, SERVICE_INSTALL, _service_install, supports_response=SupportsResponse.OPTIONAL)
     return True
 
 

@@ -98,3 +98,19 @@ Le résultat (nom, modules, date) apparaît dans les attributs du capteur « Der
 Après `zelolar_hub.telecharger_package`, l'action `zelolar_hub.activer_dashboard` copie `dashboard_zelolar.yaml` du package dans `/config` et le déclare dans
 `configuration.yaml` (sauvegarde `configuration.yaml.zelolar.bak`). Elle ne s'exécute **jamais toute seule** et ne modifie rien si `configuration.yaml` contient déjà
 `lovelace:` (le bloc est alors à ajouter à la main). Redémarrer Home Assistant ensuite.
+
+## Installer le package (service explicite, ou bouton « Installer le package ZeloLar »)
+
+Quand le hub a un package pour cette installation (déposé automatiquement dans `/config/zelolar_package/`), l'action `zelolar_hub.installer_package`
+(`confirmer: true` obligatoire, `redemarrer: true` pour redémarrer ensuite) ou le bouton de l'appareil « ZeloLar Hub Connect » met le package en service :
+
+- **sans package pour l'installation, rien ne se passe** (le bouton est indisponible, le service refuse) ;
+- **rien n'est écrasé qui n'appartienne pas au package** : un fichier existant est remplacé seulement s'il est resté identique à ce que le connecteur a installé la fois
+  précédente (`/config/zelolar_package/installed.json`) ; sinon il est laissé tel quel et listé dans `conflits`. `maison.yaml` et `whatsapp_users.json` ne sont jamais remplacés ;
+- les intégrations `pyscript` et `alert2` sont téléchargées depuis GitHub si elles manquent ;
+- les `!secret` manquants sont ajoutés avec une valeur à renseigner (un code PIN reçoit une valeur aléatoire) ;
+- `configuration.yaml` est complété (`packages`, `pyscript`, tableau de bord) seulement si c'est sans ambiguïté ; s'il contient déjà un bloc `homeassistant:` sans les packages,
+  l'installation s'arrête **avant** toute copie ;
+- tout ce qui est touché est sauvegardé dans `/config/zelolar_backup/<date>/` ; la configuration est ensuite validée et, si elle est invalide, **tout est remis comme avant**.
+
+Le résultat (fichiers installés, conflits, secrets à renseigner, dossier de sauvegarde) est renvoyé par le service ; un redémarrage de Home Assistant active le package.

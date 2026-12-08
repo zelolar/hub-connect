@@ -1,0 +1,87 @@
+"""Installation explicite du package : jamais d'écrasement du client, sauvegarde, retour arrière (sans Home Assistant)."""
+import importlib.util
+import json
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+_a = types.ModuleType("aiohttp"); _a.ClientSession = object; _a.ClientError = type("ClientError", (Exception,), {}); _a.ClientTimeout = lambda **k: None
+sys.modules.setdefault("aiohttp", _a)
+_base = Path(__file__).parent.parent / "custom_components/zelolar_hub"
+_root = types.ModuleType("zh_test"); _root.__path__ = [str(_base)]; sys.modules["zh_test"] = _root
+for _n in ("package", "install"):
+    _s = importlib.util.spec_from_file_location(f"zh_test.{_n}", _base / f"{_n}.py")
+    _m = importlib.util.module_from_spec(_s); sys.modules[f"zh_test.{_n}"] = _m; _s.loader.exec_module(_m)
+inst = sys.modules["zh_test.install"]
+PackageError = sys.modules["zh_test.package"].PackageError
+
+
+def _deposer(cfg: Path, files: dict, name="BR__socle"):
+    pkg = cfg / "zelolar_package" / name
+    for rel, txt in files.items():
+        p = pkg / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(txt, encoding="utf-8")
+    return name
+
+
+FILES = {"config/packages/a.yaml": "x: !secret lhm_url\ny: !secret admin_pin\n", "config/pyscript/m.py": "# m\n",
+         "config/pyscript/maison.yaml": "base: 1\n", "config/dashboard_zelolar.yaml": "title: ZeloLar\n"}
+DEP = {}  # dépendances déjà présentes dans ces tests
+
+
+def test_installation_neuve_puis_retour_arriere(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    name = _deposer(tmp_path, FILES)
+    r = inst.prepare_install(tmp_path, name, DEP)
+    assert (tmp_path / "packages/a.yaml").is_file() and (tmp_path / "pyscript/m.py").is_file() and (tmp_path / "pyscript/maison.yaml").is_file()
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert "include_dir_named packages" in cfg and "pyscript:" in cfg and "dashboard_zelolar.yaml" in cfg
+    sec = (tmp_path / "secrets.yaml").read_text()
+    assert "lhm_url" in sec and "127.0.0.1:9" in sec and "admin_pin" in sec
+    assert sorted(r["secrets_ajoutes"]) == ["admin_pin", "lhm_url"]
+    inst.rollback(tmp_path, Path(r["sauvegarde"]))
+    assert not (tmp_path / "packages/a.yaml").exists() and not (tmp_path / "secrets.yaml").exists() and not (tmp_path / "dashboard_zelolar.yaml").exists()
+    assert (tmp_path / "configuration.yaml").read_text() == "default_config:\n"
+
+
+def test_jamais_d_ecrasement_du_client(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\nhomeassistant:\n  packages: !include_dir_named packages\npyscript:\n", encoding="utf-8")
+    (tmp_path / "packages").mkdir(); (tmp_path / "pyscript").mkdir()
+    (tmp_path / "packages/a.yaml").write_text("A DU CLIENT\n", encoding="utf-8")
+    (tmp_path / "pyscript/maison.yaml").write_text("client: 1\n", encoding="utf-8")
+    name = _deposer(tmp_path, FILES)
+    r = inst.prepare_install(tmp_path, name, DEP)
+    assert (tmp_path / "packages/a.yaml").read_text() == "A DU CLIENT\n" and r["conflits"] == ["packages/a.yaml"]
+    assert (tmp_path / "pyscript/maison.yaml").read_text() == "client: 1\n" and "pyscript/maison.yaml" in r["ignores_client"]
+    assert (tmp_path / "pyscript/m.py").is_file()
+
+
+def test_mise_a_jour_seulement_si_non_modifie(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    name = _deposer(tmp_path, FILES)
+    inst.prepare_install(tmp_path, name, DEP)
+    _deposer(tmp_path, {"config/packages/a.yaml": "nouvelle\n", "config/pyscript/m.py": "# v2\n"})
+    (tmp_path / "pyscript/m.py").write_text("# modifie par le client\n", encoding="utf-8")
+    r = inst.prepare_install(tmp_path, name, DEP)
+    assert (tmp_path / "packages/a.yaml").read_text() == "nouvelle\n" and r["mis_a_jour"] == ["packages/a.yaml"]
+    assert (tmp_path / "pyscript/m.py").read_text() == "# modifie par le client\n" and r["conflits"] == ["pyscript/m.py"]
+    assert (Path(r["sauvegarde"]) / "files/packages/a.yaml").is_file()
+
+
+def test_arret_avant_copie_si_config_ambigue(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("homeassistant:\n  name: Maison\n", encoding="utf-8")
+    name = _deposer(tmp_path, FILES)
+    with pytest.raises(PackageError):
+        inst.prepare_install(tmp_path, name, DEP)
+    assert not (tmp_path / "packages").exists()
+
+
+def test_sans_package_refus(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    with pytest.raises(PackageError):
+        inst.prepare_install(tmp_path, "BR__socle", DEP)
+    with pytest.raises(PackageError):
+        inst.prepare_install(tmp_path, "", DEP)

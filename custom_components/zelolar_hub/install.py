@@ -1,0 +1,245 @@
+"""Installation EXPLICITE du package déposé dans /config/zelolar_package (jamais appelée automatiquement).
+
+Garanties :
+  - rien n'est écrasé qui n'appartienne pas au package : un fichier existant est remplacé seulement s'il est resté identique à ce que le connecteur
+    a installé la fois précédente (manifeste installed.json) ; sinon il est laissé tel quel et signalé (« conflits ») ;
+  - maison.yaml et whatsapp_users.json ne sont créés que s'ils n'existent pas (le client les modifie) ;
+  - avant toute copie : sauvegarde des fichiers touchés dans /config/zelolar_backup/<date>/ ;
+  - configuration.yaml n'est complété que si c'est sans ambiguïté (sinon l'installation s'arrête avant toute copie) ;
+  - le résultat est validé (check_config) ; en cas d'erreur, tout est remis comme avant (rollback).
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import re
+import secrets
+import shutil
+import time
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import aiohttp
+
+from .package import FOLDER, MAX_FILES, MAX_UNPACKED, MAX_ZIP, PackageError, activate_dashboard
+
+_LOGGER = logging.getLogger(__name__)
+
+BACKUP_DIR = "zelolar_backup"
+MANIFEST = "installed.json"
+# dossier du package -> dossier de /config
+MAPPING = [("config/packages", "packages"), ("config/pyscript", "pyscript"), ("config/custom_templates", "custom_templates"), ("config/data", "data")]
+CREATE_ONLY = {"pyscript/maison.yaml", "data/whatsapp_users.json"}      # fichiers que le client modifie : jamais remplacés
+DEPENDANCES = {"pyscript": "custom-components/pyscript", "alert2": "redstone99/hass-alert2"}   # intégrations personnalisées nécessaires
+SECRET_RE = re.compile(r"!secret\s+([A-Za-z0-9_]+)")
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+async def async_download_dependency(session: aiohttp.ClientSession, repo: str) -> bytes:
+    """Télécharge l'archive d'une intégration personnalisée (GitHub), taille plafonnée."""
+    url = f"https://github.com/{repo}/archive/HEAD.zip"
+    try:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=120)) as r:
+            if r.status != 200:
+                raise PackageError(f"dépendance {repo} : HTTP {r.status}")
+            chunks, total = [], 0
+            async for chunk in r.content.iter_chunked(65536):
+                total += len(chunk)
+                if total > MAX_ZIP:
+                    raise PackageError(f"dépendance {repo} : archive trop volumineuse")
+                chunks.append(chunk)
+            return b"".join(chunks)
+    except aiohttp.ClientError as err:
+        raise PackageError(f"dépendance {repo} injoignable ({type(err).__name__})") from err
+
+
+def _extract_dependency(data: bytes, dest: Path, nom: str) -> int:
+    """Extrait uniquement <repo>/custom_components/<nom>/ de l'archive vers dest (= /config/custom_components/<nom>)."""
+    n, total = 0, 0
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        if len(zf.infolist()) > MAX_FILES * 4:
+            raise PackageError("archive de dépendance suspecte")
+        for info in zf.infolist():
+            parts = Path(info.filename).parts
+            if "custom_components" not in parts or info.is_dir():
+                continue
+            i = parts.index("custom_components")
+            if len(parts) < i + 3 or parts[i + 1] != nom:
+                continue
+            rel = Path(*parts[i + 2:])
+            if rel.is_absolute() or ".." in rel.parts:
+                raise PackageError("chemin refusé dans la dépendance")
+            total += info.file_size
+            if total > MAX_UNPACKED:
+                raise PackageError("dépendance trop volumineuse")
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(zf.read(info))
+            n += 1
+    if n == 0 or not (dest / "manifest.json").is_file():
+        shutil.rmtree(dest, ignore_errors=True)
+        raise PackageError(f"dépendance {nom} introuvable dans l'archive")
+    return n
+
+
+def _plan(pkg: Path) -> list[tuple[Path, str]]:
+    out = []
+    for src_sub, dst_sub in MAPPING:
+        root = pkg / src_sub
+        if root.is_dir():
+            for f in sorted(root.rglob("*")):
+                if f.is_file() and not f.is_symlink():
+                    out.append((f, f"{dst_sub}/{f.relative_to(root).as_posix()}"))
+    return out
+
+
+def _check_config_text(text: str) -> None:
+    """Arrête AVANT toute copie si configuration.yaml ne peut pas être complété sans ambiguïté."""
+    if re.search(r"(?m)^homeassistant\s*:", text) and not re.search(r"include_dir_named\s+packages", text):
+        raise PackageError("configuration.yaml contient déjà un bloc « homeassistant: » sans les packages : à compléter à la main "
+                           "(packages: !include_dir_named packages), puis relancer")
+
+
+def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict[str, Any]:
+    """Copie le package vers /config (voir en-tête). Renvoie le compte rendu ; l'état précédent est dans backup/undo.json."""
+    stem = name[:-4] if name.endswith(".zip") else name
+    pkg = config_dir / FOLDER / stem
+    if not stem or not (pkg / "config" / "packages").is_dir():
+        raise PackageError("aucun package déposé : lancer d'abord telecharger_package")
+    cfg = config_dir / "configuration.yaml"
+    if not cfg.is_file():
+        raise PackageError("configuration.yaml introuvable")
+    cfg_text = cfg.read_text(encoding="utf-8")
+    _check_config_text(cfg_text)
+
+    backup = config_dir / BACKUP_DIR / time.strftime("%Y%m%d-%H%M%S")
+    files_bak = backup / "files"
+    undo: dict[str, Any] = {"created": [], "created_dirs": [], "restored": []}
+    manifest_path = config_dir / FOLDER / MANIFEST
+    manifest: dict[str, str] = {}
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except ValueError:
+            manifest = {}
+
+    def save_backup(rel: str) -> None:
+        src = config_dir / rel
+        if src.is_file() and rel not in undo["restored"]:
+            dst = files_bak / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            undo["restored"].append(rel)
+
+    def write_undo() -> None:
+        backup.mkdir(parents=True, exist_ok=True)
+        (backup / "undo.json").write_text(json.dumps(undo), encoding="utf-8")
+
+    res: dict[str, Any] = {"installes": [], "mis_a_jour": [], "identiques": 0, "conflits": [], "ignores_client": [], "dependances": [], "secrets_ajoutes": [],
+                           "sauvegarde": str(backup)}
+    try:
+        write_undo()
+        if manifest_path.is_file():
+            save_backup(f"{FOLDER}/{MANIFEST}")
+        else:
+            undo["created"].append(f"{FOLDER}/{MANIFEST}")
+        for nom, data in deps.items():
+            dest = config_dir / "custom_components" / nom
+            undo["created_dirs"].append(f"custom_components/{nom}")
+            write_undo()
+            _extract_dependency(data, dest, nom)
+            res["dependances"].append(nom)
+        for src, rel in _plan(pkg):
+            dst = config_dir / rel
+            new_sha = _sha(src)
+            if not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+                undo["created"].append(rel)
+                manifest[rel] = new_sha
+                res["installes"].append(rel)
+            elif rel in CREATE_ONLY:
+                res["ignores_client"].append(rel)
+            elif _sha(dst) == new_sha:
+                manifest[rel] = new_sha
+                res["identiques"] += 1
+            elif manifest.get(rel) == _sha(dst):          # resté tel que nous l'avions installé : mise à jour permise
+                save_backup(rel)
+                shutil.copy2(src, dst)
+                manifest[rel] = new_sha
+                res["mis_a_jour"].append(rel)
+            else:                                         # fichier du client ou modifié par lui : on n'y touche pas
+                res["conflits"].append(rel)
+        write_undo()
+
+        # secrets manquants : valeurs sans danger (à renseigner ensuite) ; un code PIN reçoit une valeur aléatoire
+        sec_path = config_dir / "secrets.yaml"
+        sec_text = sec_path.read_text(encoding="utf-8") if sec_path.is_file() else ""
+        wanted: set[str] = set()
+        for rel in list(res["installes"]) + list(res["mis_a_jour"]):
+            if rel.endswith((".yaml", ".yml", ".py")):
+                wanted.update(SECRET_RE.findall((config_dir / rel).read_text(encoding="utf-8", errors="ignore")))
+        add = []
+        for k in sorted(wanted):
+            if re.search(rf"(?m)^{re.escape(k)}\s*:", sec_text):
+                continue
+            v = f"{secrets.randbelow(10000):04d}" if "pin" in k else ("http://127.0.0.1:9/a-configurer" if "url" in k else "a-configurer")
+            add.append(f'{k}: "{v}"')
+            res["secrets_ajoutes"].append(k)
+        if add:
+            save_backup("secrets.yaml")
+            if not sec_path.is_file():
+                undo["created"].append("secrets.yaml")
+            sec_path.write_text(sec_text.rstrip("\n") + ("\n" if sec_text else "") + "\n".join(add) + "\n", encoding="utf-8")
+
+        # configuration.yaml : packages + pyscript, seulement s'ils manquent
+        extra = ""
+        if not re.search(r"include_dir_named\s+packages", cfg_text):
+            extra += "\n# --- ZeloLar ---\nhomeassistant:\n  packages: !include_dir_named packages\n"
+        if not re.search(r"(?m)^pyscript\s*:", cfg_text):
+            extra += "\npyscript:\n  allow_all_imports: true\n  hass_is_global: true\n"
+        if extra:
+            save_backup("configuration.yaml")
+            cfg.write_text(cfg_text.rstrip("\n") + "\n" + extra, encoding="utf-8")
+            res["configuration"] = "complétée (packages, pyscript)"
+        else:
+            res["configuration"] = "déjà prête"
+
+        # tableau de bord natif
+        save_backup("dashboard_zelolar.yaml")
+        save_backup("configuration.yaml")
+        if not (config_dir / "dashboard_zelolar.yaml").exists():
+            undo["created"].append("dashboard_zelolar.yaml")
+        try:
+            res["dashboard"] = activate_dashboard(config_dir, stem)
+        except PackageError as err:
+            res["dashboard"] = {"ok": False, "error": str(err)}
+        manifest_path.write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
+        write_undo()
+    except Exception:
+        rollback(config_dir, backup)
+        raise
+    return res
+
+
+def rollback(config_dir: Path, backup: Path) -> None:
+    """Remet /config comme avant prepare_install : fichiers créés supprimés, fichiers remplacés restaurés."""
+    try:
+        undo = json.loads((backup / "undo.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    for rel in undo.get("created", []):
+        (config_dir / rel).unlink(missing_ok=True)
+    for rel in undo.get("created_dirs", []):
+        shutil.rmtree(config_dir / rel, ignore_errors=True)
+    for rel in undo.get("restored", []):
+        src = backup / "files" / rel
+        if src.is_file():
+            shutil.copy2(src, config_dir / rel)
+    _LOGGER.warning("Installation du package annulée : /config remis dans son état précédent (%s)", backup)

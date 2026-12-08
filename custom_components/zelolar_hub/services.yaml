@@ -3,3 +3,14 @@ telecharger_package:
 
 activer_dashboard:
   fields: {}
+
+installer_package:
+  fields:
+    confirmer:
+      required: true
+      selector:
+        boolean:
+    redemarrer:
+      required: false
+      selector:
+        boolean:

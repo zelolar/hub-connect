@@ -34,6 +34,8 @@ MANIFEST = "installed.json"
 MAPPING = [("config/packages", "packages"), ("config/pyscript", "pyscript"), ("config/custom_templates", "custom_templates"), ("config/data", "data")]
 CREATE_ONLY = {"pyscript/maison.yaml", "data/whatsapp_users.json"}      # fichiers que le client modifie : jamais remplacés
 DEPENDANCES = {"pyscript": "custom-components/pyscript", "alert2": "redstone99/hass-alert2"}   # intégrations personnalisées nécessaires
+# packages qui exigent un matériel précis : installés seulement si le client a déjà renseigné le secret (sinon un capteur REST échouerait en boucle)
+OPTIONNELS = {"packages/minipc_lhm.yaml": "lhm_url"}
 SECRET_RE = re.compile(r"!secret\s+([A-Za-z0-9_]+)")
 
 
@@ -158,8 +160,23 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
             write_undo()
             _extract_dependency(data, dest, nom)
             res["dependances"].append(nom)
+        sec_now = (config_dir / "secrets.yaml").read_text(encoding="utf-8") if (config_dir / "secrets.yaml").is_file() else ""
+        res["optionnels_ignores"] = []
         for src, rel in _plan(pkg):
             dst = config_dir / rel
+            cle = OPTIONNELS.get(rel)
+            if cle:
+                m = re.search(rf"(?m)^{cle}\s*:\s*[\"']?([^\"'\n]*)", sec_now)
+                factice = not m or "a-configurer" in m.group(1) or not m.group(1).strip()
+                if factice and not dst.exists():
+                    res["optionnels_ignores"].append(rel)
+                    continue
+                if factice and manifest.get(rel) == _sha(dst):      # posé par nous lors d'une version précédente, jamais configuré : on le retire
+                    save_backup(rel)
+                    dst.unlink()
+                    manifest.pop(rel, None)
+                    res["optionnels_ignores"].append(rel)
+                    continue
             new_sha = _sha(src)
             if not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)

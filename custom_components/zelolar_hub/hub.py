@@ -154,6 +154,7 @@ class HubConnector:
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
         res["integrations"] = await self._integrations_base()
+        self.package = {**self.package, "base_ok": True}
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -164,6 +165,13 @@ class HubConnector:
         else:
             res["note"] = "redémarrer Home Assistant pour activer le package"
         return res
+
+    async def _base_si_installe(self, _now=None) -> None:
+        """Une fois le package installé : s'assure que System Monitor, Uptime et Ping existent (cas d'un package installé avant 0.9.3)."""
+        if self.package.get("installed_ts") and not self.package.get("base_ok"):
+            await self._integrations_base()
+            self.package = {**self.package, "base_ok": True}
+            await self._save()
 
     async def _integrations_base(self) -> list[str]:
         """Ajoute (si absentes) les intégrations natives qui alimentent la vue Système : System Monitor (CPU, mémoire, disque), Uptime et Ping Internet.
@@ -215,6 +223,7 @@ class HubConnector:
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 120, self._auto_package))
+            self._unsubs.append(async_call_later(self.hass, START_DELAY + 180, self._base_si_installe))
             self._unsubs.append(async_track_time_interval(self.hass, self._auto_package, timedelta(hours=6)))
         self._unsubs.append(async_at_started(self.hass, _started))
 

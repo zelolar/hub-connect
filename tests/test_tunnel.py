@@ -25,6 +25,7 @@ class Rep:
 class Session:
     def __init__(self, status, data): self.rep = Rep(status, data); self.seen = []
     def get(self, url, headers=None, timeout=None): self.seen.append((url, headers)); return self.rep
+    def post(self, url, json=None, headers=None, timeout=None): self.seen.append((url, headers, json)); return self.rep
 
 
 def test_url_du_hub():
@@ -131,3 +132,17 @@ def test_trace_du_hub_et_masquage():
         asyncio.run(tn.async_fetch_tunnel(s, "https://h/api/heartbeat.php", "t", trace))
     assert "HTTP 404" in trace[0] and "api/tunnel.php" in trace[0]
     assert tn.redact("x eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9abcdef Bearer abc") == "x [masqué] Bearer [masqué]"
+
+
+def test_port_annonce_au_hub():
+    s = Session(200, {"ok": True, "service": "http://homeassistant:80"})
+    trace = []
+    r = asyncio.run(tn.async_report_port(s, "https://hub.zelolar.app/api/heartbeat.php", "jeton-install", 80, trace))
+    assert r == "http://homeassistant:80" and s.seen[0][0].endswith("/api/tunnel.php") and s.seen[0][2] == {"port": 80}
+    assert s.seen[0][1]["Authorization"] == "Bearer jeton-install" and "HTTP 200" in trace[0] and "jeton-install" not in trace[0]
+
+
+def test_port_refuse_par_le_hub_n_interrompt_pas():
+    s = Session(400, {"ok": False})
+    trace = []
+    assert asyncio.run(tn.async_report_port(s, "https://h/api/heartbeat.php", "t", 80, trace)) == "" and "ERR" in trace[0]

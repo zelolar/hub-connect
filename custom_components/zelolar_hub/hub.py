@@ -107,10 +107,12 @@ class HubConnector:
     async def async_install_tunnel(self, show_command: bool = False) -> dict[str, Any]:
         """Service « installer_tunnel » : récupère le jeton du tunnel auprès du hub puis installe l'add-on Cloudflared (HA OS). Le jeton n'est jamais renvoyé, sauf commande Docker demandée.
         La réponse contient toujours `diagnostic` (environnement) et `trace` (chaque étape, sans secret) : à copier telle quelle en cas de problème."""
-        from .tunnel import TunnelError, _step, async_fetch_tunnel, async_install_addon, docker_command, supervisor_token
+        from .tunnel import TunnelError, _step, async_fetch_tunnel, async_install_addon, async_report_port, docker_command, supervisor_token
         session = async_get_clientsession(self.hass)
         trace: list[str] = []
+        port = int(getattr(getattr(self.hass, "http", None), "server_port", None) or 8123)   # 80 sur une HA OS neuve depuis 2026.8
         diag = await self._tunnel_diagnostic(supervisor_token() != "")
+        diag["port_ha"] = port
         try:
             t = await async_fetch_tunnel(session, self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN], trace)
             if not supervisor_token():
@@ -119,6 +121,7 @@ class HubConnector:
                 if show_command:
                     out["commande_docker"] = docker_command(t["token"])
                 return out
+            diag["tunnel_vers"] = await async_report_port(session, self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN], port, trace)
             res = await async_install_addon(session, supervisor_token(), t["token"], trace)
             return {"ok": True, "host": t["host"], "url": t["url"], **res, "diagnostic": diag, "trace": trace}
         except TunnelError as err:

@@ -70,6 +70,24 @@ async def async_fetch_tunnel(session: aiohttp.ClientSession, heartbeat_url: str,
         raise TunnelError("hub", f"hub injoignable ({type(err).__name__})") from err
 
 
+async def async_report_port(session: aiohttp.ClientSession, heartbeat_url: str, token: str, port: int, trace: list | None = None) -> str:
+    """Annonce au hub le port réel de HA (80 sur une HA OS neuve depuis 2026.8, 8123 sinon) pour que la route du tunnel pointe au bon endroit.
+    Renvoie l'adresse du service retenue par le hub, ou '' en cas d'échec (consigné dans la trace ; n'interrompt pas l'installation)."""
+    try:
+        async with session.post(tunnel_url(heartbeat_url), json={"port": port}, headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            try:
+                data = await r.json(content_type=None)
+            except (ValueError, aiohttp.ClientError):
+                data = {}
+            ok = r.status == 200 and isinstance(data, dict) and data.get("ok")
+            svc = str((data or {}).get("service", "")) if isinstance(data, dict) else ""
+            _step(trace, f"hub POST {tunnel_url(heartbeat_url)} (port {port})", bool(ok), f"HTTP {r.status}, le tunnel pointe sur {svc}" if ok else f"HTTP {r.status}")
+            return svc if ok else ""
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        _step(trace, f"hub POST {tunnel_url(heartbeat_url)} (port {port})", False, f"injoignable : {type(err).__name__} {err}")
+        return ""
+
+
 def supervisor_token() -> str:
     """Jeton du Supervisor (présent seulement sur Home Assistant OS / Supervised)."""
     return os.environ.get("SUPERVISOR_TOKEN", "")

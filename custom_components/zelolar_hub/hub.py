@@ -154,8 +154,7 @@ class HubConnector:
             _LOGGER.warning("Configuration invalide après installation du package : %s", " | ".join(errors[:10]))
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
-        res["integrations"] = await self._integrations_base()
-        self.package = {**self.package, "base_v": BASE_V}
+        res["integrations"] = await self.async_integrations_base()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -168,42 +167,55 @@ class HubConnector:
         return res
 
     async def _base_si_installe(self, _now=None) -> None:
-        """Une fois le package installé : s'assure que System Monitor, Uptime et Ping existent (cas d'un package installé avant 0.9.3)."""
+        """Une fois le package installé : s'assure que les intégrations de base existent (cas d'un package installé avant leur ajout). Réessaie à chaque démarrage tant qu'une manque."""
         if self.package.get("installed_ts") and self.package.get("base_v") != BASE_V:
-            await self._integrations_base()
-            self.package = {**self.package, "base_v": BASE_V}
-            await self._save()
+            await self.async_integrations_base()
 
-    async def _integrations_base(self) -> list[str]:
-        """Ajoute (si absentes) les intégrations natives qui alimentent la vue Système : System Monitor (CPU, mémoire, disque), Uptime et Ping Internet.
-        Au mieux : une erreur ici ne fait jamais échouer l'installation. Les entités sont reliées ensuite par l'auto-détection du socle."""
+    async def async_integrations_base(self) -> dict[str, str]:
+        """Ajoute (si absentes) les intégrations natives sans identifiant qui alimentent le socle (vue Système, météo). Renvoie {domaine: résultat}.
+        Au mieux : une erreur ici ne fait jamais échouer l'installation ; le détail est dans le journal et dans la réponse du service."""
         from homeassistant.config_entries import SOURCE_USER
-        faits: list[str] = []
-        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}),
-                                ("met", {"name": "Maison", "latitude": self.hass.config.latitude, "longitude": self.hass.config.longitude,
-                                         "elevation": int(self.hass.config.elevation or 0)})):
+        cfg = self.hass.config
+        liste = (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}),
+                 ("met", {"name": "Maison", "latitude": cfg.latitude, "longitude": cfg.longitude, "elevation": int(cfg.elevation or 0)}))
+        bilan: dict[str, str] = {}
+        for domaine, donnees in liste:
             try:
                 if self.hass.config_entries.async_entries(domaine):
+                    bilan[domaine] = "déjà présente"
                     continue
                 res = await self.hass.config_entries.flow.async_init(domaine, context={"source": SOURCE_USER})
-                if res.get("type") == "form":
+                for _ in range(4):
+                    if res.get("type") != "form":
+                        break
                     saisie = dict(donnees)
-                    for cle in res["data_schema"].schema:
-                        if str(cle) not in saisie and getattr(cle, "default", None) is not None and callable(cle.default):
-                            val = cle.default()
-                            if val is not None:
+                    schema = res.get("data_schema")
+                    for cle in (getattr(schema, "schema", None) or {}):
+                        dflt = getattr(cle, "default", None)
+                        if str(cle) not in saisie and callable(dflt):
+                            try:
+                                val = dflt()
+                            except Exception:   # noqa: BLE001
+                                val = None
+                            if val is not None and type(val).__name__ != "UndefinedType":
                                 saisie[str(cle)] = val
                     res = await self.hass.config_entries.flow.async_configure(res["flow_id"], saisie)
                 if res.get("type") == "create_entry":
-                    faits.append(domaine)
+                    bilan[domaine] = "ajoutée"
                 else:
-                    if res.get("flow_id"):
+                    bilan[domaine] = f"non ajoutée : {res.get('type')} {res.get('reason') or res.get('errors') or res.get('step_id') or ''}".strip()
+                    if res.get("flow_id") and res.get("type") == "form":
                         ret = self.hass.config_entries.flow.async_abort(res["flow_id"])
                         if hasattr(ret, "__await__"):
                             await ret
             except Exception as err:   # noqa: BLE001
-                _LOGGER.warning("Intégration de base « %s » non ajoutée : %s", domaine, err)
-        return faits
+                bilan[domaine] = f"erreur : {type(err).__name__}: {err}"
+        manque = {d: r for d, r in bilan.items() if not r.startswith(("ajoutée", "déjà"))}
+        _LOGGER.warning("Intégrations de base : %s", bilan) if manque else _LOGGER.info("Intégrations de base : %s", bilan)
+        if not manque:
+            self.package = {**self.package, "base_v": BASE_V}
+            await self._save()
+        return bilan
 
     async def _check_config(self, ignore_new_integrations: bool) -> list[str]:
         """Valide /config tel qu'il est maintenant sur le disque. Les intégrations qu'on vient d'ajouter ne sont connues qu'après redémarrage : leurs erreurs « introuvable » sont ignorées."""

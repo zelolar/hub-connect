@@ -12,6 +12,7 @@ PLATFORMS = ["sensor", "switch", "button"]
 SERVICE_PACKAGE = "telecharger_package"
 SERVICE_DASHBOARD = "activer_dashboard"
 SERVICE_INSTALL = "installer_package"
+SERVICE_BASE = "ajouter_integrations_base"
 
 
 async def _service_package(call: ServiceCall) -> dict:
@@ -33,6 +34,11 @@ async def _service_install(call: ServiceCall) -> dict:
     return {entry_id: await hub.async_install_package(restart) for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
 
 
+async def _service_base(call: ServiceCall) -> dict:
+    """Ajoute les intégrations de base sans identifiant (System Monitor, Uptime, Ping, Speedtest, DNS IP, Met.no) et renvoie le résultat de chacune."""
+    return {entry_id: await hub.async_integrations_base() for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub = HubConnector(hass, entry)
     await hub.async_load()
@@ -46,6 +52,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, SERVICE_DASHBOARD, _service_dashboard, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_INSTALL):
         hass.services.async_register(DOMAIN, SERVICE_INSTALL, _service_install, supports_response=SupportsResponse.OPTIONAL)
+    if not hass.services.has_service(DOMAIN, SERVICE_BASE):
+        hass.services.async_register(DOMAIN, SERVICE_BASE, _service_base, supports_response=SupportsResponse.OPTIONAL)
     return True
 
 

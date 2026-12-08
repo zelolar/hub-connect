@@ -14,3 +14,6 @@ installer_package:
       required: false
       selector:
         boolean:
+
+ajouter_integrations_base:
+  fields: {}

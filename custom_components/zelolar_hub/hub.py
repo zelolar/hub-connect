@@ -176,7 +176,8 @@ class HubConnector:
         Au mieux : une erreur ici ne fait jamais échouer l'installation ; le détail est dans le journal et dans la réponse du service."""
         from homeassistant.config_entries import SOURCE_USER
         cfg = self.hass.config
-        liste = (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}), ("met", {}))
+        liste = (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}),
+                 ("met", {"name": "Maison", "location": {"latitude": cfg.latitude, "longitude": cfg.longitude}, "latitude": cfg.latitude, "longitude": cfg.longitude, "elevation": int(cfg.elevation or 0)}))
 
         def remplir(schema, forces: dict) -> dict:
             """Construit la saisie d'un formulaire depuis son schéma : valeurs forcées si la clé existe, sinon valeur par défaut ; descend dans les sections."""

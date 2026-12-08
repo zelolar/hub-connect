@@ -128,7 +128,7 @@ class HubConnector:
         if res.get("ok"):
             self._set_install("redémarrage en cours" if restart else "installé : redémarrer HA", res.get("note"))
         else:
-            self._set_install("annulé" if res.get("annule") else "erreur", res.get("error"))
+            self._set_install("annulé" if res.get("annule") else "erreur", " | ".join([str(res.get("error"))] + [str(d) for d in (res.get("details") or [])[:5]]))
         return res
 
     async def _install_package(self, restart: bool = False) -> dict[str, Any]:
@@ -150,6 +150,7 @@ class HubConnector:
         self._set_install("en cours", "validation de la configuration")
         errors = await self._check_config(bool(deps))
         if errors:
+            _LOGGER.warning("Configuration invalide après installation du package : %s", " | ".join(errors[:10]))
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
         res["redemarrage"] = bool(restart)

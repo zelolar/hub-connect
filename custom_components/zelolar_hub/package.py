@@ -95,7 +95,13 @@ async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_ur
         async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=120)) as r:
             if r.status != 200:
                 raise PackageError(f"téléchargement refusé : HTTP {r.status}")
-            data = await r.content.read(MAX_ZIP + 1)
+            chunks, total = [], 0
+            async for chunk in r.content.iter_chunked(65536):   # read(n) ne rend qu'un morceau : on lit tout le corps, plafonné
+                total += len(chunk)
+                if total > MAX_ZIP:
+                    raise PackageError("package trop volumineux")
+                chunks.append(chunk)
+            data = b"".join(chunks)
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         raise PackageError(f"hub injoignable ({type(err).__name__})") from err
     if len(data) > MAX_ZIP:

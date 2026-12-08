@@ -153,6 +153,7 @@ class HubConnector:
             _LOGGER.warning("Configuration invalide après installation du package : %s", " | ".join(errors[:10]))
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
+        res["integrations"] = await self._integrations_base()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -163,6 +164,35 @@ class HubConnector:
         else:
             res["note"] = "redémarrer Home Assistant pour activer le package"
         return res
+
+    async def _integrations_base(self) -> list[str]:
+        """Ajoute (si absentes) les intégrations natives qui alimentent la vue Système : System Monitor (CPU, mémoire, disque), Uptime et Ping Internet.
+        Au mieux : une erreur ici ne fait jamais échouer l'installation. Les entités sont reliées ensuite par l'auto-détection du socle."""
+        from homeassistant.config_entries import SOURCE_USER
+        faits: list[str] = []
+        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"})):
+            try:
+                if self.hass.config_entries.async_entries(domaine):
+                    continue
+                res = await self.hass.config_entries.flow.async_init(domaine, context={"source": SOURCE_USER})
+                if res.get("type") == "form":
+                    saisie = dict(donnees)
+                    for cle in res["data_schema"].schema:
+                        if str(cle) not in saisie and getattr(cle, "default", None) is not None and callable(cle.default):
+                            val = cle.default()
+                            if val is not None:
+                                saisie[str(cle)] = val
+                    res = await self.hass.config_entries.flow.async_configure(res["flow_id"], saisie)
+                if res.get("type") == "create_entry":
+                    faits.append(domaine)
+                else:
+                    if res.get("flow_id"):
+                        ret = self.hass.config_entries.flow.async_abort(res["flow_id"])
+                        if hasattr(ret, "__await__"):
+                            await ret
+            except Exception as err:   # noqa: BLE001
+                _LOGGER.warning("Intégration de base « %s » non ajoutée : %s", domaine, err)
+        return faits
 
     async def _check_config(self, ignore_new_integrations: bool) -> list[str]:
         """Valide /config tel qu'il est maintenant sur le disque. Les intégrations qu'on vient d'ajouter ne sont connues qu'après redémarrage : leurs erreurs « introuvable » sont ignorées."""

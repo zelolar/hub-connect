@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 DOMAIN = "zelolar_hub"
-CONNECTOR_VERSION = "0.9.2"   # à garder identique à manifest.json
+CONNECTOR_VERSION = "0.9.3"   # à garder identique à manifest.json
 
 CONF_URL = "url"
 CONF_TOKEN = "token"

@@ -176,10 +176,33 @@ class HubConnector:
         Au mieux : une erreur ici ne fait jamais échouer l'installation ; le détail est dans le journal et dans la réponse du service."""
         from homeassistant.config_entries import SOURCE_USER
         cfg = self.hass.config
-        liste = (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}),
-                 ("met", {"name": "Maison", "latitude": cfg.latitude, "longitude": cfg.longitude, "elevation": int(cfg.elevation or 0)}))
+        liste = (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {}), ("dnsip", {}), ("met", {}))
+
+        def remplir(schema, forces: dict) -> dict:
+            """Construit la saisie d'un formulaire depuis son schéma : valeurs forcées si la clé existe, sinon valeur par défaut ; descend dans les sections."""
+            saisie: dict = {}
+            for cle, val in (getattr(schema, "schema", None) or {}).items():
+                nom = str(cle)
+                sous = getattr(val, "schema", None)
+                if sous is not None and hasattr(sous, "schema"):   # section de formulaire
+                    saisie[nom] = remplir(sous, forces)
+                    continue
+                if nom in forces:
+                    saisie[nom] = forces[nom]
+                    continue
+                dflt = getattr(cle, "default", None)
+                if callable(dflt):
+                    try:
+                        v = dflt()
+                    except Exception:   # noqa: BLE001
+                        v = None
+                    if v is not None and type(v).__name__ != "UndefinedType":
+                        saisie[nom] = v
+            return saisie
+
         bilan: dict[str, str] = {}
         for domaine, donnees in liste:
+            cles = ""
             try:
                 if self.hass.config_entries.async_entries(domaine):
                     bilan[domaine] = "déjà présente"
@@ -188,18 +211,9 @@ class HubConnector:
                 for _ in range(4):
                     if res.get("type") != "form":
                         break
-                    saisie = dict(donnees)
                     schema = res.get("data_schema")
-                    for cle in (getattr(schema, "schema", None) or {}):
-                        dflt = getattr(cle, "default", None)
-                        if str(cle) not in saisie and callable(dflt):
-                            try:
-                                val = dflt()
-                            except Exception:   # noqa: BLE001
-                                val = None
-                            if val is not None and type(val).__name__ != "UndefinedType":
-                                saisie[str(cle)] = val
-                    res = await self.hass.config_entries.flow.async_configure(res["flow_id"], saisie)
+                    cles = ",".join(str(k) for k in (getattr(schema, "schema", None) or {}))
+                    res = await self.hass.config_entries.flow.async_configure(res["flow_id"], remplir(schema, donnees))
                 if res.get("type") == "create_entry":
                     bilan[domaine] = "ajoutée"
                 else:
@@ -209,7 +223,7 @@ class HubConnector:
                         if hasattr(ret, "__await__"):
                             await ret
             except Exception as err:   # noqa: BLE001
-                bilan[domaine] = f"erreur : {type(err).__name__}: {err}"
+                bilan[domaine] = f"erreur : {type(err).__name__}: {err} (champs : {cles})"
         manque = {d: r for d, r in bilan.items() if not r.startswith(("ajoutée", "déjà"))}
         _LOGGER.warning("Intégrations de base : %s", bilan) if manque else _LOGGER.info("Intégrations de base : %s", bilan)
         if not manque:

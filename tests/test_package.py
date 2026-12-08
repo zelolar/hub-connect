@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-_a = types.ModuleType("aiohttp"); _a.ClientSession = object; _a.ClientError = Exception; _a.ClientTimeout = lambda **k: None
+_a = types.ModuleType("aiohttp"); _a.ClientSession = object; _a.ClientError = type("ClientError", (Exception,), {}); _a.ClientTimeout = lambda **k: None
 sys.modules.setdefault("aiohttp", _a)
 _spec = importlib.util.spec_from_file_location("package", Path(__file__).parent.parent / "custom_components/zelolar_hub/package.py")
 pkg = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(pkg)
@@ -107,3 +107,33 @@ def test_dashboard_lovelace_existant_non_touche(tmp_path):
 def test_dashboard_sans_package(tmp_path):
     with pytest.raises(pkg.PackageError):
         pkg.activate_dashboard(tmp_path, "BR__socle.zip")
+
+
+def _fake(status, body, data=b""):
+    class Content:
+        async def iter_chunked(self, n):
+            yield data
+
+    class Resp:
+        def __init__(self, info):
+            self.status = status; self.content = Content()
+        async def json(self, content_type=None): return body
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    class Session:
+        def get(self, url, params=None, headers=None, timeout=None): return Resp(bool(params))
+    return Session()
+
+
+def test_aucun_package_est_un_cas_normal(tmp_path):
+    import asyncio
+    s = _fake(404, {"ok": False, "none": True, "error": "aucun package pour cette installation"})
+    with pytest.raises(pkg.PackageNone):
+        asyncio.run(pkg.async_fetch_package(None, s, "https://h/api/heartbeat.php", "t"))
+
+
+def test_package_deja_depose_rien_a_faire(tmp_path):
+    import asyncio
+    s = _fake(200, {"ok": True, "name": "BR__socle.zip", "sha256": "abc", "size": 1, "modules": []})
+    assert asyncio.run(pkg.async_fetch_package(None, s, "https://h/api/heartbeat.php", "t", known_sha="ABC")) is None

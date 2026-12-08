@@ -26,6 +26,10 @@ class PackageError(Exception):
     """Échec lisible : message affiché dans le résultat du service."""
 
 
+class PackageNone(PackageError):
+    """Le hub n'a aucun package pour cette installation (cas normal des installations existantes) : jamais une erreur pour la vérification automatique."""
+
+
 def package_url(heartbeat_url: str) -> str:
     """Adresse de api/package.php, à côté de api/heartbeat.php."""
     if heartbeat_url.endswith("heartbeat.php"):
@@ -81,16 +85,23 @@ def install_files(data: bytes, base: Path, name: str) -> tuple[Path, int]:
     return final, n
 
 
-async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> dict[str, Any]:
+async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_url: str, token: str, known_sha: str = "") -> dict[str, Any] | None:
     """Télécharge et dépose le package de cette installation. Ne l'active jamais : l'installateur relit CHECKLIST.md puis copie à la main."""
     url = package_url(heartbeat_url)
     headers = {"Authorization": f"Bearer {token}"}
     try:
         async with session.get(url, params={"info": "1"}, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as r:
-            info = await r.json(content_type=None) if r.status == 200 else {}
+            try:
+                info = await r.json(content_type=None) if r.status in (200, 404) else {}
+            except (ValueError, aiohttp.ClientError):
+                info = {}
+            if r.status == 404 and isinstance(info, dict) and info.get("none"):
+                raise PackageNone(str(info.get("error") or "aucun package pour cette installation"))
             if r.status != 200 or not isinstance(info, dict) or not info.get("ok"):
                 msg = info.get("error") if isinstance(info, dict) else None
                 raise PackageError(msg or f"hub : HTTP {r.status}")
+        if known_sha and str(info.get("sha256", "")).lower() == known_sha.lower():
+            return None   # déjà déposé : rien à faire
         if int(info.get("size", 0)) > MAX_ZIP:
             raise PackageError("package trop volumineux")
         async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=120)) as r:

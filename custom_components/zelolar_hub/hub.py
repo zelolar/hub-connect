@@ -23,7 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
-from .package import PackageError, activate_dashboard, async_fetch_package
+from .package import PackageError, PackageNone, activate_dashboard, async_fetch_package
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
@@ -115,6 +115,8 @@ class HubConnector:
             self._unsubs.append(async_call_later(self.hass, START_DELAY, self._first))
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
+            self._unsubs.append(async_call_later(self.hass, START_DELAY + 120, self._auto_package))
+            self._unsubs.append(async_track_time_interval(self.hass, self._auto_package, timedelta(hours=6)))
         self._unsubs.append(async_at_started(self.hass, _started))
 
     @callback
@@ -122,6 +124,21 @@ class HubConnector:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
+
+    async def _auto_package(self, _now) -> None:
+        """Même code partout : si le hub a un package pour cette installation et qu'il est nouveau, il est déposé dans /config/zelolar_package (jamais activé).
+        Aucun package (installations existantes), hub injoignable, erreur : silence, rien n'est touché."""
+        try:
+            res = await async_fetch_package(self.hass, async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN], str(self.package.get("sha256", "")))
+        except PackageNone:
+            return
+        except PackageError as err:
+            _LOGGER.debug("Vérification du package : %s", err)
+            return
+        if res:
+            self.package = res
+            await self._save()
+            async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 
     async def _first(self, _now) -> None:
         await self.async_send()

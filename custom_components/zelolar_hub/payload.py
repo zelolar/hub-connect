@@ -5,7 +5,7 @@ import re
 import time
 from typing import Any
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, __version__ as HA_CORE_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er, issue_registry as ir
 from homeassistant.helpers.translation import async_get_translations
@@ -164,7 +164,7 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
         "latitude": round(hass.config.latitude, 4),
         "longitude": round(hass.config.longitude, 4),
         "timezone": str(hass.config.time_zone),
-        "ha_version": attr("update.home_assistant_core_update", "installed_version"),
+        "ha_version": attr("update.home_assistant_core_update", "installed_version") or HA_CORE_VERSION,  # sans Supervisor (Docker/Core) : version du coeur HA
         "core_latest": attr("update.home_assistant_core_update", "latest_version"),
         "os_version": attr("update.home_assistant_operating_system_update", "installed_version"),
         "supervisor_version": attr("update.home_assistant_supervisor_update", "installed_version"),

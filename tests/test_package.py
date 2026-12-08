@@ -93,7 +93,7 @@ def test_dashboard_declare(tmp_path):
     assert (tmp_path / "configuration.yaml.zelolar.bak").read_text() == "default_config:\n"
     r2 = pkg.activate_dashboard(tmp_path, "BR__socle.zip")        # 2e appel : rien n'est ajouté deux fois
     assert r2["declare"] and not r2["redemarrage"]
-    assert (tmp_path / "configuration.yaml").read_text().count("zelolar:") == 1
+    assert (tmp_path / "configuration.yaml").read_text().count("zelolar-app:") == 1
 
 
 def test_dashboard_lovelace_existant_non_touche(tmp_path):
@@ -137,3 +137,10 @@ def test_package_deja_depose_rien_a_faire(tmp_path):
     import asyncio
     s = _fake(200, {"ok": True, "name": "BR__socle.zip", "sha256": "abc", "size": 1, "modules": []})
     assert asyncio.run(pkg.async_fetch_package(None, s, "https://h/api/heartbeat.php", "t", known_sha="ABC")) is None
+
+
+def test_declaration_cle_avec_tiret():
+    """HA refuse une clé de tableau de bord sans tiret : « Url path needs to contain a hyphen (-) »."""
+    import yaml
+    cle = list(yaml.safe_load(pkg.DECLARATION)["lovelace"]["dashboards"])[0]
+    assert "-" in cle

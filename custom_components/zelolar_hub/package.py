@@ -132,7 +132,7 @@ DECLARATION = """
 # --- ZeloLar : tableau de bord (ajouté par zelolar_hub.activer_dashboard) ---
 lovelace:
   dashboards:
-    zelolar:
+    zelolar-app:
       mode: yaml
       title: ZeloLar
       icon: mdi:home-automation
@@ -160,7 +160,7 @@ def activate_dashboard(config_dir: Path, name: str) -> dict[str, Any]:
         return {"copie": True, "declare": True, "redemarrage": False, "note": "déjà déclaré : rechargez le navigateur"}
     if re.search(r"(?m)^lovelace\s*:", text):
         return {"copie": True, "declare": False, "redemarrage": False,
-                "note": "configuration.yaml contient déjà « lovelace: » : ajouter à la main le bloc « zelolar » de config/dashboard_zelolar.declaration.yaml"}
+                "note": "configuration.yaml contient déjà « lovelace: » : ajouter à la main le bloc « zelolar-app » de config/dashboard_zelolar.declaration.yaml"}
     if cfg.exists():
         shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
     cfg.write_text(text.rstrip("\n") + "\n" + DECLARATION, encoding="utf-8")

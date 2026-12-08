@@ -32,6 +32,44 @@ BACKUP_DIR = "zelolar_backup"
 MANIFEST = "installed.json"
 # dossier du package -> dossier de /config
 MAPPING = [("config/packages", "packages"), ("config/pyscript", "pyscript"), ("config/custom_templates", "custom_templates"), ("config/data", "data")]
+def _lieu_de(texte: str) -> str:
+    """Valeur de casa.lieu dans un maison.yaml (lecture par lignes : les commentaires du client sont conservés)."""
+    dans = False
+    for ligne in texte.splitlines():
+        if ligne and not ligne[0].isspace() and not ligne.startswith("#"):
+            dans = ligne.startswith("casa:")
+        elif dans and ligne.strip().startswith("lieu:"):
+            return ligne.split(":", 1)[1].split("#")[0].strip().strip("\"'")
+    return ""
+
+
+def _completer_lieu(src, dst) -> None:
+    """Le maison.yaml du client n'est jamais remplacé, mais son lieu d'accueil, s'il est vide, est repris du package (adresse de la fiche)."""
+    try:
+        neuf = _lieu_de(src.read_text(encoding="utf-8"))
+        actuel = dst.read_text(encoding="utf-8")
+        if not neuf or _lieu_de(actuel):
+            return
+        lignes = actuel.splitlines(keepends=True)
+        ecrit = '  lieu: "' + neuf.replace('"', "'") + '"\n'
+        dans = False
+        for i, ligne in enumerate(lignes):
+            if ligne and not ligne[0].isspace() and not ligne.startswith("#"):
+                if dans:
+                    lignes.insert(i, ecrit)
+                    break
+                dans = ligne.startswith("casa:")
+            elif dans and ligne.strip().startswith("lieu:"):
+                lignes[i] = ecrit
+                break
+        else:
+            if dans:
+                lignes.append(ecrit)
+        dst.write_text("".join(lignes), encoding="utf-8")
+    except Exception:   # noqa: BLE001
+        pass
+
+
 CREATE_ONLY = {"pyscript/maison.yaml", "data/whatsapp_users.json"}      # fichiers que le client modifie : jamais remplacés
 DEPENDANCES = {"pyscript": "custom-components/pyscript", "alert2": "redstone99/hass-alert2"}   # intégrations personnalisées nécessaires
 # packages qui exigent un matériel précis : installés seulement si le client a déjà renseigné le secret (sinon un capteur REST échouerait en boucle)
@@ -186,6 +224,9 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
                 res["installes"].append(rel)
             elif rel in CREATE_ONLY:
                 res["ignores_client"].append(rel)
+                if rel == "pyscript/maison.yaml":
+                    save_backup(rel)
+                    _completer_lieu(src, dst)
             elif _sha(dst) == new_sha:
                 manifest[rel] = new_sha
                 res["identiques"] += 1

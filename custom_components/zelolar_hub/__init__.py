@@ -9,12 +9,18 @@ from .hub import HubConnector
 
 PLATFORMS = ["sensor", "switch"]
 SERVICE_PACKAGE = "telecharger_package"
+SERVICE_DASHBOARD = "activer_dashboard"
 
 
 async def _service_package(call: ServiceCall) -> dict:
     """Télécharge le package d'installation de chaque connecteur configuré. Aucun fichier n'est activé."""
     hass = call.hass
     return {entry_id: await hub.async_fetch_package() for entry_id, hub in hass.data.get(DOMAIN, {}).items()}
+
+
+async def _service_dashboard(call: ServiceCall) -> dict:
+    """Copie le tableau de bord du package déposé et le déclare (redémarrage nécessaire). Uniquement sur appel explicite."""
+    return {entry_id: await hub.async_activate_dashboard() for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -26,6 +32,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub.start()
     if not hass.services.has_service(DOMAIN, SERVICE_PACKAGE):
         hass.services.async_register(DOMAIN, SERVICE_PACKAGE, _service_package, supports_response=SupportsResponse.OPTIONAL)
+    if not hass.services.has_service(DOMAIN, SERVICE_DASHBOARD):
+        hass.services.async_register(DOMAIN, SERVICE_DASHBOARD, _service_dashboard, supports_response=SupportsResponse.OPTIONAL)
     return True
 
 

@@ -75,3 +75,35 @@ def test_telechargement_en_plusieurs_morceaux(tmp_path):
 
     res = asyncio.run(pkg.async_fetch_package(Hass(), Session(), "https://h/api/heartbeat.php", "t"))
     assert res["sha256"] == sha and res["files"] == 2
+
+
+def _depose(tmp_path):
+    d = tmp_path / "zelolar_package" / "BR__socle" / "config"
+    d.mkdir(parents=True)
+    (d / "dashboard_zelolar.yaml").write_text("title: ZeloLar\nviews: []\n")
+
+
+def test_dashboard_declare(tmp_path):
+    _depose(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+    r = pkg.activate_dashboard(tmp_path, "BR__socle.zip")
+    assert r["declare"] and r["redemarrage"]
+    assert (tmp_path / "dashboard_zelolar.yaml").is_file()
+    assert "dashboard_zelolar.yaml" in (tmp_path / "configuration.yaml").read_text()
+    assert (tmp_path / "configuration.yaml.zelolar.bak").read_text() == "default_config:\n"
+    r2 = pkg.activate_dashboard(tmp_path, "BR__socle.zip")        # 2e appel : rien n'est ajouté deux fois
+    assert r2["declare"] and not r2["redemarrage"]
+    assert (tmp_path / "configuration.yaml").read_text().count("zelolar:") == 1
+
+
+def test_dashboard_lovelace_existant_non_touche(tmp_path):
+    _depose(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("lovelace:\n  mode: storage\n")
+    r = pkg.activate_dashboard(tmp_path, "BR__socle.zip")
+    assert r["copie"] and not r["declare"]
+    assert (tmp_path / "configuration.yaml").read_text() == "lovelace:\n  mode: storage\n"
+
+
+def test_dashboard_sans_package(tmp_path):
+    with pytest.raises(pkg.PackageError):
+        pkg.activate_dashboard(tmp_path, "BR__socle.zip")

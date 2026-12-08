@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import io
 import logging
+import re
 import shutil
 import time
 import zipfile
@@ -114,3 +115,42 @@ async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_ur
     result = {"name": name, "sha256": sha, "files": count, "path": str(final), "ts": int(time.time()), "modules": list(info.get("modules") or [])}
     _LOGGER.info("Package %s déposé dans %s (%d fichiers), rien n'est activé", name, final, count)
     return result
+
+
+DECLARATION = """
+# --- ZeloLar : tableau de bord (ajouté par zelolar_hub.activer_dashboard) ---
+lovelace:
+  dashboards:
+    zelolar:
+      mode: yaml
+      title: ZeloLar
+      icon: mdi:home-automation
+      show_in_sidebar: true
+      filename: dashboard_zelolar.yaml
+"""
+
+
+def activate_dashboard(config_dir: Path, name: str) -> dict[str, Any]:
+    """Copie le tableau de bord du package déposé vers /config et le déclare dans configuration.yaml. Jamais appelé automatiquement.
+
+    Prudent : sauvegarde l'ancien fichier (.bak), n'ajoute la déclaration que si configuration.yaml n'a ni « lovelace: » ni référence au fichier,
+    sinon la laisse à faire à la main. Un redémarrage de Home Assistant est nécessaire pour voir le tableau de bord."""
+    stem = name[:-4] if name.endswith(".zip") else name
+    src = config_dir / FOLDER / stem / "config" / "dashboard_zelolar.yaml"
+    if not stem or not src.is_file():
+        raise PackageError("aucun tableau de bord dans le package déposé : lancer d'abord telecharger_package")
+    dst = config_dir / "dashboard_zelolar.yaml"
+    if dst.exists():
+        shutil.copy2(dst, config_dir / "dashboard_zelolar.yaml.bak")
+    shutil.copy2(src, dst)
+    cfg = config_dir / "configuration.yaml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    if "dashboard_zelolar.yaml" in text:
+        return {"copie": True, "declare": True, "redemarrage": False, "note": "déjà déclaré : rechargez le navigateur"}
+    if re.search(r"(?m)^lovelace\s*:", text):
+        return {"copie": True, "declare": False, "redemarrage": False,
+                "note": "configuration.yaml contient déjà « lovelace: » : ajouter à la main le bloc « zelolar » de config/dashboard_zelolar.declaration.yaml"}
+    if cfg.exists():
+        shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
+    cfg.write_text(text.rstrip("\n") + "\n" + DECLARATION, encoding="utf-8")
+    return {"copie": True, "declare": True, "redemarrage": True, "note": "redémarrer Home Assistant pour voir le tableau de bord ZeloLar"}

@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from pathlib import Path
 from datetime import timedelta
 from typing import Any
 
@@ -22,7 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
-from .package import PackageError, async_fetch_package
+from .package import PackageError, activate_dashboard, async_fetch_package
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,6 +99,14 @@ class HubConnector:
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         return out
+
+    async def async_activate_dashboard(self) -> dict[str, Any]:
+        """Service « activer_dashboard » : à lancer explicitement après telecharger_package. Ne touche rien d'autre."""
+        try:
+            res = await self.hass.async_add_executor_job(activate_dashboard, Path(self.hass.config.config_dir), str(self.package.get("name", "")))
+            return {"ok": True, **res}
+        except (PackageError, OSError) as err:
+            return {"ok": False, "error": str(err)}
 
     @callback
     def start(self) -> None:

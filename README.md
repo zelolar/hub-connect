@@ -91,3 +91,10 @@ Pour publier : changer ces deux numéros et valider sur `main`. GitHub crée alo
 Le service télécharge depuis le hub (`/api/package.php`, jeton de l'installation) le package choisi d'après les packs achetés par le client, vérifie sa somme de contrôle
 et le dépose dans `/config/zelolar_package/<nom>/` (CHECKLIST.md, config, vues). **Rien n'est activé** : l'installateur relit la checklist puis copie à la main.
 Le résultat (nom, modules, date) apparaît dans les attributs du capteur « Dernier envoi » (`package`). Chemins hors dossier, liens et zip trop gros sont refusés.
+
+
+## Activer le tableau de bord ZeloLar (service explicite)
+
+Après `zelolar_hub.telecharger_package`, l'action `zelolar_hub.activer_dashboard` copie `dashboard_zelolar.yaml` du package dans `/config` et le déclare dans
+`configuration.yaml` (sauvegarde `configuration.yaml.zelolar.bak`). Elle ne s'exécute **jamais toute seule** et ne modifie rien si `configuration.yaml` contient déjà
+`lovelace:` (le bloc est alors à ajouter à la main). Redémarrer Home Assistant ensuite.

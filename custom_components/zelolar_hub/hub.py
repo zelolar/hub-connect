@@ -13,6 +13,7 @@ from typing import Any
 import aiohttp
 from homeassistant.auth.const import GROUP_ID_ADMIN
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import issue_registry as ir
@@ -22,7 +23,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
-                    RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN)
+                    RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .install import DEPENDANCES, async_download_dependency, prepare_install, rollback
 from .package import PackageError, PackageNone, activate_dashboard, async_fetch_package
 from .payload import build_payload, repair_titles
@@ -104,21 +105,41 @@ class HubConnector:
         return out
 
     async def async_install_tunnel(self, show_command: bool = False) -> dict[str, Any]:
-        """Service « installer_tunnel » : récupère le jeton du tunnel auprès du hub puis installe l'add-on Cloudflared (HA OS). Le jeton n'est jamais renvoyé, sauf commande Docker demandée."""
-        from .tunnel import TunnelError, async_fetch_tunnel, async_install_addon, docker_command, supervisor_token
+        """Service « installer_tunnel » : récupère le jeton du tunnel auprès du hub puis installe l'add-on Cloudflared (HA OS). Le jeton n'est jamais renvoyé, sauf commande Docker demandée.
+        La réponse contient toujours `diagnostic` (environnement) et `trace` (chaque étape, sans secret) : à copier telle quelle en cas de problème."""
+        from .tunnel import TunnelError, _step, async_fetch_tunnel, async_install_addon, docker_command, supervisor_token
         session = async_get_clientsession(self.hass)
+        trace: list[str] = []
+        diag = await self._tunnel_diagnostic(supervisor_token() != "")
         try:
-            t = await async_fetch_tunnel(session, self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
+            t = await async_fetch_tunnel(session, self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN], trace)
             if not supervisor_token():
-                out: dict[str, Any] = {"ok": False, "etape": "supervisor", "error": "pas de Supervisor (Docker) : lancer cloudflared comme conteneur", "host": t["host"], "url": t["url"]}
+                _step(trace, "Supervisor", False, "absent : pas d'add-ons")
+                out: dict[str, Any] = {"ok": False, "etape": "supervisor", "error": "pas de Supervisor (HA Container) : pas d'add-ons, lancer cloudflared comme conteneur", "host": t["host"], "url": t["url"], "diagnostic": diag, "trace": trace}
                 if show_command:
                     out["commande_docker"] = docker_command(t["token"])
                 return out
-            res = await async_install_addon(session, supervisor_token(), t["token"])
-            return {"ok": True, "host": t["host"], "url": t["url"], **res}
+            res = await async_install_addon(session, supervisor_token(), t["token"], trace)
+            return {"ok": True, "host": t["host"], "url": t["url"], **res, "diagnostic": diag, "trace": trace}
         except TunnelError as err:
             _LOGGER.warning("Accès externe : %s (étape %s)", err, err.etape)
-            return {"ok": False, "etape": err.etape, "error": str(err)}
+            return {"ok": False, "etape": err.etape, "error": str(err), "diagnostic": diag, "trace": trace}
+
+    async def _tunnel_diagnostic(self, supervisor: bool) -> dict[str, Any]:
+        """Environnement utile au diagnostic de l'accès externe (lecture seule, sans secret)."""
+        cfg = Path(self.hass.config.config_dir) / "configuration.yaml"
+
+        def lire() -> dict[str, Any]:
+            try:
+                txt = cfg.read_text(encoding="utf-8")
+            except OSError as err:
+                return {"configuration_yaml": f"illisible ({type(err).__name__})"}
+            http = re.search(r"^http:\s*$", txt, re.M) is not None
+            return {"bloc_http": http, "use_x_forwarded_for": http and "use_x_forwarded_for" in txt, "trusted_proxies": http and "trusted_proxies" in txt}
+
+        d: dict[str, Any] = {"supervisor": supervisor, "hub_connect": CONNECTOR_VERSION, "ha": HA_VERSION, "hub": self.entry.data[CONF_URL]}
+        d.update(await self.hass.async_add_executor_job(lire))
+        return d
 
     async def async_activate_dashboard(self) -> dict[str, Any]:
         """Service « activer_dashboard » : à lancer explicitement après telecharger_package. Ne touche rien d'autre."""

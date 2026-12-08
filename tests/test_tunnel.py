@@ -48,7 +48,11 @@ def _supervisor(monkeypatch, script):
     calls = []
     async def fake(session, tok, method, path, payload=None, timeout=60):
         calls.append((method, path, payload)); return script(method, path, payload)
+    async def fake_text(session, tok, path):
+        return f"INF Connection registered {SECRET}\nINF Starting tunnel\n\nINF Registered tunnel connection"
     monkeypatch.setattr(tn, "_sup", fake)
+    monkeypatch.setattr(tn, "_sup_text", fake_text)
+    monkeypatch.setattr(tn, "SETTLE", 0)
     return calls
 
 
@@ -59,11 +63,11 @@ def test_installation_complete_de_l_addon(monkeypatch):
         return 200, {"result": "ok"}
     calls = _supervisor(monkeypatch, script)
     r = asyncio.run(tn.async_install_addon(None, "sup", SECRET))
-    assert r == {"addon": "9074a8a4_cloudflared"}
+    assert r["addon"] == "9074a8a4_cloudflared"
     chemins = [c[:2] for c in calls]
     assert ("POST", "/store/repositories") in chemins and ("POST", "/store/addons/9074a8a4_cloudflared/install") in chemins
     opt = [c for c in calls if c[1].endswith("/options")][0]
-    assert opt[2] == {"options": {"tunnel_token": SECRET}, "boot": "auto"} and calls[-1][1].endswith("/restart")
+    assert opt[2] == {"options": {"tunnel_token": SECRET}, "boot": "auto"} and [c for c in calls if c[1].endswith("/restart")]
 
 
 def test_addon_deja_installe_pas_de_reinstallation(monkeypatch):
@@ -91,3 +95,39 @@ def test_docker_sans_supervisor():
         asyncio.run(tn.async_install_addon(None, "", SECRET))
     assert e.value.etape == "supervisor" and SECRET not in str(e.value)
     assert SECRET in tn.docker_command(SECRET) and "--restart unless-stopped" in tn.docker_command(SECRET)
+
+
+def test_trace_et_journal_de_l_addon_sans_secret(monkeypatch):
+    def script(m, p, pl):
+        if (m, p) == ("GET", "/addons"): return 200, {"data": {"addons": [{"slug": "x_cloudflared", "name": "Cloudflared", "version": "1"}]}}
+        if p.endswith("/info"): return 200, {"data": {"state": "started", "version": "2026.1.0", "boot": "auto"}}
+        return 200, {"result": "ok"}
+    _supervisor(monkeypatch, script)
+    trace = []
+    r = asyncio.run(tn.async_install_addon(None, "sup", SECRET, trace))
+    assert r["addon_etat"] == "started" and r["addon_version"] == "2026.1.0" and r["addon_demarrage"] == "auto"
+    assert r["addon_journal"][-1] == "INF Registered tunnel connection" and len(r["addon_journal"]) == 3
+    texte = "\n".join(trace) + "\n".join(r["addon_journal"])
+    assert SECRET not in texte and "[masqué]" in texte
+    assert any("POST /addons/x_cloudflared/options" in l and "HTTP 200" in l for l in trace)
+
+
+def test_trace_d_une_erreur_donne_le_message_du_supervisor(monkeypatch):
+    def script(m, p, pl):
+        if (m, p) == ("GET", "/addons"): return 200, {"data": {"addons": [{"slug": "x_cloudflared", "version": "1"}]}}
+        if p.endswith("/restart") or p.endswith("/start"): return 400, {"message": "Add-on failed to start"}
+        return 200, {}
+    _supervisor(monkeypatch, script)
+    trace = []
+    with pytest.raises(tn.TunnelError):
+        asyncio.run(tn.async_install_addon(None, "sup", SECRET, trace))
+    assert any("ERR" in l and "Add-on failed to start" in l for l in trace) and SECRET not in "\n".join(trace)
+
+
+def test_trace_du_hub_et_masquage():
+    s = Session(404, {"ok": False, "error": "aucun accès externe pour cette installation"})
+    trace = []
+    with pytest.raises(tn.TunnelError):
+        asyncio.run(tn.async_fetch_tunnel(s, "https://h/api/heartbeat.php", "t", trace))
+    assert "HTTP 404" in trace[0] and "api/tunnel.php" in trace[0]
+    assert tn.redact("x eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9abcdef Bearer abc") == "x [masqué] Bearer [masqué]"

@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
+import time
 from typing import Any
 
 import aiohttp
@@ -15,6 +17,21 @@ _LOGGER = logging.getLogger(__name__)
 
 SUPERVISOR = "http://supervisor"
 ADDON_REPO = "https://github.com/brenner-tobias/ha-addons"
+SETTLE = 8   # secondes d'attente après le démarrage de l'add-on, avant de lire son journal
+
+
+def redact(text: str, secret: str = "") -> str:
+    """Masque tout ce qui ressemble à un jeton (celui du tunnel, tout eyJ…, tout en-tête Bearer)."""
+    if secret:
+        text = text.replace(secret, "[masqué]")
+    text = re.sub(r"eyJ[A-Za-z0-9_\-=.]{20,}", "[masqué]", text)
+    return re.sub(r"Bearer\s+\S+", "Bearer [masqué]", text)
+
+
+def _step(trace: list | None, etape: str, ok: bool, detail: str = "", secret: str = "") -> None:
+    """Ajoute une ligne à la trace renvoyée par le service (jamais de secret)."""
+    if trace is not None:
+        trace.append(f"{time.strftime('%H:%M:%S')} {'OK ' if ok else 'ERR'} {etape}" + (f" — {redact(detail, secret)[:300]}" if detail else ""))
 
 
 class TunnelError(Exception):
@@ -32,7 +49,7 @@ def tunnel_url(heartbeat_url: str) -> str:
     return heartbeat_url.rstrip("/") + "/tunnel.php"
 
 
-async def async_fetch_tunnel(session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> dict[str, str]:
+async def async_fetch_tunnel(session: aiohttp.ClientSession, heartbeat_url: str, token: str, trace: list | None = None) -> dict[str, str]:
     """Demande au hub l'adresse et le jeton du tunnel de CETTE installation (authentifié par son jeton)."""
     try:
         async with session.get(tunnel_url(heartbeat_url), headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=20)) as r:
@@ -41,11 +58,15 @@ async def async_fetch_tunnel(session: aiohttp.ClientSession, heartbeat_url: str,
             except (ValueError, aiohttp.ClientError):
                 data = {}
             if r.status == 404:
+                _step(trace, f"hub GET {tunnel_url(heartbeat_url)}", False, f"HTTP 404 : {(data or {}).get('error', '')}")
                 raise TunnelError("hub", str((data or {}).get("error") or "aucun accès externe pour cette installation : le créer dans la fiche du hub"))
             if r.status != 200 or not isinstance(data, dict) or not data.get("ok") or not data.get("token"):
+                _step(trace, f"hub GET {tunnel_url(heartbeat_url)}", False, f"HTTP {r.status} : {(data or {}).get('error', '') if isinstance(data, dict) else 'réponse illisible'}")
                 raise TunnelError("hub", str((data or {}).get("error") or f"hub : HTTP {r.status}"))
+            _step(trace, f"hub GET {tunnel_url(heartbeat_url)}", True, f"HTTP 200, adresse {data.get('host', '')}, jeton reçu (non affiché)")
             return {"host": str(data.get("host", "")), "url": str(data.get("url", "")), "token": str(data["token"])}
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        _step(trace, f"hub GET {tunnel_url(heartbeat_url)}", False, f"injoignable : {type(err).__name__} {err}")
         raise TunnelError("hub", f"hub injoignable ({type(err).__name__})") from err
 
 
@@ -67,6 +88,12 @@ async def _sup(session: aiohttp.ClientSession, sup_token: str, method: str, path
         raise TunnelError("supervisor", f"Supervisor injoignable ({type(err).__name__})") from err
 
 
+async def _sup_text(session: aiohttp.ClientSession, sup_token: str, path: str) -> str:
+    """Appel du Supervisor dont la réponse est du texte brut (journaux d'un add-on)."""
+    async with session.get(SUPERVISOR + path, headers={"Authorization": f"Bearer {sup_token}"}, timeout=aiohttp.ClientTimeout(total=20)) as r:
+        return (await r.text()) if r.status == 200 else f"(HTTP {r.status})"
+
+
 def _msg(body: Any, status: int) -> str:
     return str((body or {}).get("message") or f"HTTP {status}") if isinstance(body, dict) else f"HTTP {status}"
 
@@ -79,37 +106,68 @@ def _trouver(addons: list, installes: bool) -> dict | None:
     return None
 
 
-async def async_install_addon(session: aiohttp.ClientSession, sup_token: str, tunnel_token: str) -> dict[str, Any]:
-    """Installe (si besoin) l'add-on Cloudflared, lui donne le jeton du tunnel, le met en démarrage automatique et le lance."""
+async def async_install_addon(session: aiohttp.ClientSession, sup_token: str, tunnel_token: str, trace: list | None = None) -> dict[str, Any]:
+    """Installe (si besoin) l'add-on Cloudflared, lui donne le jeton du tunnel, le met en démarrage automatique et le lance.
+    Chaque appel au Supervisor est consigné dans `trace` (méthode, chemin, statut, message : jamais de jeton) ; le résultat contient l'état
+    de l'add-on et la fin de son journal pour diagnostiquer sans aller-retour."""
     if not sup_token:
-        raise TunnelError("supervisor", "pas de Supervisor (Home Assistant en Docker) : installer cloudflared comme conteneur (voir le guide)")
-    st, body = await _sup(session, sup_token, "GET", "/addons")
+        _step(trace, "Supervisor", False, "absent (HA Container)")
+        raise TunnelError("supervisor", "pas de Supervisor (HA Container) : pas d'add-ons, installer cloudflared comme conteneur (voir le guide)")
+
+    async def call(method: str, path: str, payload: dict | None = None, timeout: int = 60) -> tuple[int, Any]:
+        t0 = time.monotonic()
+        try:
+            st, body = await _sup(session, sup_token, method, path, payload, timeout)
+        except TunnelError as err:
+            _step(trace, f"{method} {path}", False, str(err), tunnel_token)
+            raise
+        ok = st == 200
+        _step(trace, f"{method} {path}", ok, f"HTTP {st} en {int((time.monotonic() - t0) * 1000)} ms" + ("" if ok else f" : {_msg(body, st)}"), tunnel_token)
+        return st, body
+
+    st, body = await call("GET", "/addons")
     slug = None
     if st == 200:
         a = _trouver(((body or {}).get("data") or {}).get("addons", []), installes=True)
         slug = a.get("slug") if a else None
+    _step(trace, "Add-on Cloudflared déjà installé ?", True, f"oui ({slug})" if slug else "non, installation depuis le dépôt")
     if not slug:
-        await _sup(session, sup_token, "POST", "/store/repositories", {"repository": ADDON_REPO})   # déjà présent : sans conséquence
-        await _sup(session, sup_token, "POST", "/store/reload")
-        st, body = await _sup(session, sup_token, "GET", "/store/addons")
+        await call("POST", "/store/repositories", {"repository": ADDON_REPO})   # déjà présent : sans conséquence
+        await call("POST", "/store/reload")
+        st, body = await call("GET", "/store/addons")
         if st != 200:
             raise TunnelError("depot", f"magasin d'add-ons : {_msg(body, st)}")
         a = _trouver(((body or {}).get("data") or {}).get("addons", []), installes=False)
         if not a:
+            _step(trace, "Recherche de Cloudflared dans le magasin", False, "introuvable (dépôt ajouté ? connexion Internet du Supervisor ?)")
             raise TunnelError("depot", "add-on Cloudflared introuvable dans le magasin (dépôt non ajouté ?)")
         slug = str(a["slug"])
-        st, body = await _sup(session, sup_token, "POST", f"/store/addons/{slug}/install", timeout=900)
+        st, body = await call("POST", f"/store/addons/{slug}/install", timeout=900)
         if st != 200:
             raise TunnelError("installation", f"installation de l'add-on : {_msg(body, st)}")
-    st, body = await _sup(session, sup_token, "POST", f"/addons/{slug}/options", {"options": {"tunnel_token": tunnel_token}, "boot": "auto"})
+    st, body = await call("POST", f"/addons/{slug}/options", {"options": {"tunnel_token": tunnel_token}, "boot": "auto"})
     if st != 200:
         raise TunnelError("options", f"réglage de l'add-on : {_msg(body, st)}")
-    st, body = await _sup(session, sup_token, "POST", f"/addons/{slug}/restart", timeout=120)
+    st, body = await call("POST", f"/addons/{slug}/restart", timeout=120)
     if st != 200:
-        st, body = await _sup(session, sup_token, "POST", f"/addons/{slug}/start", timeout=120)
+        st, body = await call("POST", f"/addons/{slug}/start", timeout=120)
         if st != 200:
             raise TunnelError("demarrage", f"démarrage de l'add-on : {_msg(body, st)}")
-    return {"addon": slug}
+    res: dict[str, Any] = {"addon": slug}
+    await asyncio.sleep(SETTLE)
+    try:
+        st, body = await call("GET", f"/addons/{slug}/info")
+        d = (body or {}).get("data") or {} if isinstance(body, dict) else {}
+        res.update({"addon_etat": d.get("state"), "addon_version": d.get("version"), "addon_demarrage": d.get("boot")})
+    except Exception as err:   # le diagnostic ne doit jamais faire échouer l'installation
+        _step(trace, f"GET /addons/{slug}/info", False, str(err))
+    try:
+        txt = redact(await _sup_text(session, sup_token, f"/addons/{slug}/logs"), tunnel_token)
+        res["addon_journal"] = [l for l in txt.splitlines() if l.strip()][-15:]
+        _step(trace, f"GET /addons/{slug}/logs", True, f"{len(res['addon_journal'])} lignes")
+    except Exception as err:
+        _step(trace, f"GET /addons/{slug}/logs", False, str(err))
+    return res
 
 
 def docker_command(tunnel_token: str) -> str:

@@ -28,7 +28,7 @@ def _deposer(cfg: Path, files: dict, name="BR__socle"):
 
 
 FILES = {"config/packages/a.yaml": "x: !secret lhm_url\ny: !secret admin_pin\n", "config/pyscript/m.py": "# m\n",
-         "config/pyscript/maison.yaml": "base: 1\n", "config/dashboard_zelolar.yaml": "title: ZeloLar\n"}
+         "config/maison.yaml": "base: 1\n", "config/dashboard_zelolar.yaml": "title: ZeloLar\n"}
 DEP = {}  # dépendances déjà présentes dans ces tests
 
 

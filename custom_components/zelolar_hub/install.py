@@ -96,6 +96,9 @@ def _plan(pkg: Path) -> list[tuple[Path, str]]:
             for f in sorted(root.rglob("*")):
                 if f.is_file() and not f.is_symlink():
                     out.append((f, f"{dst_sub}/{f.relative_to(root).as_posix()}"))
+    maison = pkg / "config" / "maison.yaml"      # réglages de la maison : à la racine de config/ dans le package, dans pyscript/ chez le client
+    if maison.is_file() and not maison.is_symlink():
+        out.append((maison, "pyscript/maison.yaml"))
     return out
 
 

@@ -28,6 +28,7 @@ from .package import PackageError, PackageNone, activate_dashboard, async_fetch_
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
+BASE_V = 2   # version de la liste des intégrations de base (System Monitor, Uptime, Ping, Speedtest)
 _UPDATE_ID = re.compile(r"^update\.[a-z0-9_]{1,80}$")
 _ACCESS_LOGIN = re.compile(r"^zl-[a-f0-9]{6,12}$")   # comptes temporaires créés par le hub : rien d'autre n'est jamais supprimé
 MAX_ACCESS_TTL = 7200
@@ -154,7 +155,7 @@ class HubConnector:
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
         res["integrations"] = await self._integrations_base()
-        self.package = {**self.package, "base_ok": True}
+        self.package = {**self.package, "base_v": BASE_V}
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -168,9 +169,9 @@ class HubConnector:
 
     async def _base_si_installe(self, _now=None) -> None:
         """Une fois le package installé : s'assure que System Monitor, Uptime et Ping existent (cas d'un package installé avant 0.9.3)."""
-        if self.package.get("installed_ts") and not self.package.get("base_ok"):
+        if self.package.get("installed_ts") and self.package.get("base_v") != BASE_V:
             await self._integrations_base()
-            self.package = {**self.package, "base_ok": True}
+            self.package = {**self.package, "base_v": BASE_V}
             await self._save()
 
     async def _integrations_base(self) -> list[str]:
@@ -178,7 +179,7 @@ class HubConnector:
         Au mieux : une erreur ici ne fait jamais échouer l'installation. Les entités sont reliées ensuite par l'auto-détection du socle."""
         from homeassistant.config_entries import SOURCE_USER
         faits: list[str] = []
-        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"})):
+        for domaine, donnees in (("systemmonitor", {}), ("uptime", {}), ("ping", {"host": "1.1.1.1"}), ("speedtestdotnet", {})):
             try:
                 if self.hass.config_entries.async_entries(domaine):
                     continue

@@ -103,6 +103,23 @@ class HubConnector:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         return out
 
+    async def async_install_tunnel(self, show_command: bool = False) -> dict[str, Any]:
+        """Service « installer_tunnel » : récupère le jeton du tunnel auprès du hub puis installe l'add-on Cloudflared (HA OS). Le jeton n'est jamais renvoyé, sauf commande Docker demandée."""
+        from .tunnel import TunnelError, async_fetch_tunnel, async_install_addon, docker_command, supervisor_token
+        session = async_get_clientsession(self.hass)
+        try:
+            t = await async_fetch_tunnel(session, self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
+            if not supervisor_token():
+                out: dict[str, Any] = {"ok": False, "etape": "supervisor", "error": "pas de Supervisor (Docker) : lancer cloudflared comme conteneur", "host": t["host"], "url": t["url"]}
+                if show_command:
+                    out["commande_docker"] = docker_command(t["token"])
+                return out
+            res = await async_install_addon(session, supervisor_token(), t["token"])
+            return {"ok": True, "host": t["host"], "url": t["url"], **res}
+        except TunnelError as err:
+            _LOGGER.warning("Accès externe : %s (étape %s)", err, err.etape)
+            return {"ok": False, "etape": err.etape, "error": str(err)}
+
     async def async_activate_dashboard(self) -> dict[str, Any]:
         """Service « activer_dashboard » : à lancer explicitement après telecharger_package. Ne touche rien d'autre."""
         try:

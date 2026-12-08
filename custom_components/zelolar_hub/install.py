@@ -142,6 +142,12 @@ def _plan(pkg: Path) -> list[tuple[Path, str]]:
     return out
 
 
+HTTP_PROXY_BLOCK = (
+    "\n# --- ZeloLar : accès externe (tunnel Cloudflare) ---\n"
+    "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 127.0.0.1\n    - ::1\n    - 172.16.0.0/12   # réseau interne des add-ons et de Docker\n"
+)
+
+
 def _check_config_text(text: str) -> None:
     """Arrête AVANT toute copie si configuration.yaml ne peut pas être complété sans ambiguïté."""
     if re.search(r"(?m)^homeassistant\s*:", text) and not re.search(r"include_dir_named\s+packages", text):
@@ -265,10 +271,16 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
             extra += "\n# --- ZeloLar ---\nhomeassistant:\n  packages: !include_dir_named packages\n"
         if not re.search(r"(?m)^pyscript\s*:", cfg_text):
             extra += "\npyscript:\n  allow_all_imports: true\n  hass_is_global: true\n"
+        # accès externe par tunnel : HA doit accepter les en-têtes du proxy (sinon il refuse les connexions). Jamais de modification d'un bloc http: existant.
+        if not re.search(r"(?m)^http\s*:", cfg_text):
+            extra += HTTP_PROXY_BLOCK
+            res["http"] = "bloc http ajouté (proxy du tunnel)"
+        elif not re.search(r"use_x_forwarded_for", cfg_text):
+            res["http"] = "bloc http: déjà présent sans use_x_forwarded_for : à compléter à la main pour l'accès externe"
         if extra:
             save_backup("configuration.yaml")
             cfg.write_text(cfg_text.rstrip("\n") + "\n" + extra, encoding="utf-8")
-            res["configuration"] = "complétée (packages, pyscript)"
+            res["configuration"] = "complétée (" + ", ".join(x for x, y in (("packages", "include_dir_named packages" in extra), ("pyscript", "pyscript:" in extra), ("http", "http:" in extra)) if y) + ")"
         else:
             res["configuration"] = "déjà prête"
 

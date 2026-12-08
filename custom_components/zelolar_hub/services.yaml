@@ -17,3 +17,14 @@ installer_package:
 
 ajouter_integrations_base:
   fields: {}
+
+installer_tunnel:
+  fields:
+    confirmer:
+      required: true
+      selector:
+        boolean:
+    afficher_commande_docker:
+      required: false
+      selector:
+        boolean:

@@ -85,3 +85,20 @@ def test_sans_package_refus(tmp_path):
         inst.prepare_install(tmp_path, "BR__socle", DEP)
     with pytest.raises(PackageError):
         inst.prepare_install(tmp_path, "", DEP)
+
+
+def test_bloc_http_proxy_ajoute_ou_laisse(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert "use_x_forwarded_for: true" in cfg and "172.16.0.0/12" in cfg and "http" in r["configuration"]
+    inst.rollback(tmp_path, Path(r["sauvegarde"]))
+    assert (tmp_path / "configuration.yaml").read_text() == "default_config:\n"
+
+
+def test_bloc_http_existant_jamais_modifie(tmp_path):
+    texte = "default_config:\nhttp:\n  server_port: 8123\n"
+    (tmp_path / "configuration.yaml").write_text(texte, encoding="utf-8")
+    r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert "server_port: 8123" in cfg and "use_x_forwarded_for" not in cfg and "à compléter" in r["http"]

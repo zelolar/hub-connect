@@ -13,6 +13,7 @@ SERVICE_PACKAGE = "telecharger_package"
 SERVICE_DASHBOARD = "activer_dashboard"
 SERVICE_INSTALL = "installer_package"
 SERVICE_BASE = "ajouter_integrations_base"
+SERVICE_TUNNEL = "installer_tunnel"
 
 
 async def _service_package(call: ServiceCall) -> dict:
@@ -39,6 +40,14 @@ async def _service_base(call: ServiceCall) -> dict:
     return {entry_id: await hub.async_integrations_base() for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
 
 
+async def _service_tunnel(call: ServiceCall) -> dict:
+    """Installe l'accès externe (add-on Cloudflared avec le jeton du hub). Exige confirmer: true ; afficher_commande_docker: true pour une installation Docker."""
+    if call.data.get("confirmer") is not True:
+        raise ServiceValidationError("confirmer: true est obligatoire : l'add-on Cloudflared est installé et démarré")
+    show = call.data.get("afficher_commande_docker") is True
+    return {entry_id: await hub.async_install_tunnel(show) for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hub = HubConnector(hass, entry)
     await hub.async_load()
@@ -54,6 +63,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, SERVICE_INSTALL, _service_install, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_BASE):
         hass.services.async_register(DOMAIN, SERVICE_BASE, _service_base, supports_response=SupportsResponse.OPTIONAL)
+    if not hass.services.has_service(DOMAIN, SERVICE_TUNNEL):
+        hass.services.async_register(DOMAIN, SERVICE_TUNNEL, _service_tunnel, supports_response=SupportsResponse.OPTIONAL)
     return True
 
 

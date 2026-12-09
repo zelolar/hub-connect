@@ -28,3 +28,6 @@ installer_tunnel:
       required: false
       selector:
         boolean:
+
+mettre_a_jour_dashboard:
+  fields: {}

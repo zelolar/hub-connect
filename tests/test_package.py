@@ -144,3 +144,41 @@ def test_declaration_cle_avec_tiret():
     import yaml
     cle = list(yaml.safe_load(pkg.DECLARATION)["lovelace"]["dashboards"])[0]
     assert "-" in cle
+
+
+# --- tableau de bord servi par le hub ---
+import hashlib
+
+OK_DASH = b"title: ZeloLar\nviews:\n- title: Bienvenue\n  sections: []\n"
+
+
+def test_dashboard_url():
+    assert pkg.dashboard_url("https://hub.zelolar.app/api/heartbeat.php") == "https://hub.zelolar.app/api/dashboard.php"
+
+
+def test_somme_locale(tmp_path):
+    assert pkg.local_dashboard_sha(tmp_path) == ""                      # pas activé
+    (tmp_path / "dashboard_zelolar.yaml").write_bytes(OK_DASH)
+    assert pkg.local_dashboard_sha(tmp_path) == hashlib.sha256(OK_DASH).hexdigest()
+
+
+def test_mise_a_jour_remplace_et_garde_une_copie(tmp_path):
+    (tmp_path / "dashboard_zelolar.yaml").write_bytes(b"views:\n- title: Ancien\n")
+    r = pkg.apply_dashboard(tmp_path, OK_DASH, hashlib.sha256(OK_DASH).hexdigest())
+    assert r["ok"] and (tmp_path / "dashboard_zelolar.yaml").read_bytes() == OK_DASH
+    assert b"Ancien" in (tmp_path / "dashboard_zelolar.yaml.bak").read_bytes()
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_mise_a_jour_refusee_somme_fausse_ou_fichier_invalide_ou_non_active(tmp_path):
+    f = tmp_path / "dashboard_zelolar.yaml"; f.write_bytes(b"views:\n- title: Ancien\n")
+    with pytest.raises(pkg.PackageError):
+        pkg.apply_dashboard(tmp_path, OK_DASH, "0" * 64)               # somme différente
+    for bad in (b"", b"views: []\n", b"title: x\n", b"views: [\n", b"- a\n- b\n"):
+        with pytest.raises(pkg.PackageError):
+            pkg.apply_dashboard(tmp_path, bad, hashlib.sha256(bad).hexdigest())
+    assert b"Ancien" in f.read_bytes()                                  # jamais écrasé par un fichier invalide
+    f.unlink()
+    with pytest.raises(pkg.PackageError):
+        pkg.apply_dashboard(tmp_path, OK_DASH, hashlib.sha256(OK_DASH).hexdigest())   # tableau de bord non activé : rien n'est créé
+    assert not f.exists()

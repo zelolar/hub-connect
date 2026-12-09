@@ -76,6 +76,9 @@
       },
       "install_tunnel": {
         "name": "Installer l'accès externe ZeloLar"
+      },
+      "update_dashboard": {
+        "name": "Mettre à jour le tableau de bord ZeloLar"
       }
     }
   }

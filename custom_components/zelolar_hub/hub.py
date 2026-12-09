@@ -25,7 +25,8 @@ from homeassistant.helpers.storage import Store
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
-from .package import PackageError, PackageNone, activate_dashboard, async_fetch_package
+from .package import (PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
+                      local_dashboard_sha)
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
@@ -67,6 +68,10 @@ class HubConnector:
         self.grants: dict[str, dict[str, Any]] = {}   # login -> {user_id, expires}
         self.orders_enabled = False
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
+        self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
+        self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
+        self.dash_result: dict[str, Any] = {}   # dernier résultat de mise à jour du tableau de bord (sans secret)
+        self._dash_busy = False
         self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self.install: dict[str, Any] = {"state": "inactif", "detail": None, "ts": None}   # avancement de l'installation du package
@@ -144,6 +149,36 @@ class HubConnector:
         d: dict[str, Any] = {"supervisor": supervisor, "hub_connect": CONNECTOR_VERSION, "ha": HA_VERSION, "hub": self.entry.data[CONF_URL]}
         d.update(await self.hass.async_add_executor_job(lire))
         return d
+
+    @property
+    def dashboard_outdated(self) -> bool:
+        """Le hub sert un tableau de bord différent de celui installé (et celui-ci est activé)."""
+        return bool(self.dash_hub and self.dash_local and self.dash_hub != self.dash_local)
+
+    def _dash_failed_recently(self) -> bool:
+        r = self.dash_result
+        return bool(r and not r.get("ok") and r.get("hub_sha") == self.dash_hub and time.time() - float(r.get("ts") or 0) < 3600)
+
+    async def async_update_dashboard(self, auto: bool = False) -> dict[str, Any]:
+        """Service « mettre_a_jour_dashboard » : télécharge le tableau de bord servi par le hub et remplace dashboard_zelolar.yaml (ancien gardé en .bak).
+        N'agit que si le tableau de bord ZeloLar est déjà activé ; un fichier invalide ou à somme différente est refusé."""
+        if self._dash_busy:
+            return {"ok": False, "error": "mise à jour déjà en cours"}
+        self._dash_busy = True
+        try:
+            data, sha = await async_fetch_dashboard(async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
+            res = await self.hass.async_add_executor_job(apply_dashboard, Path(self.hass.config.config_dir), data, sha)
+            self.dash_local = res["sha256"]
+            out = {**res, "auto": auto, "ts": int(time.time()), "hub_sha": self.dash_hub}
+            _LOGGER.info("Tableau de bord ZeloLar mis à jour (%s)", "automatique" if auto else "manuel")
+        except (PackageError, PackageNone, OSError) as err:
+            out = {"ok": False, "error": str(err), "auto": auto, "ts": int(time.time()), "hub_sha": self.dash_hub}
+            _LOGGER.warning("Mise à jour du tableau de bord impossible : %s", err)
+        finally:
+            self._dash_busy = False
+        self.dash_result = out
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        return out
 
     async def async_activate_dashboard(self) -> dict[str, Any]:
         """Service « activer_dashboard » : à lancer explicitement après telecharger_package. Ne touche rien d'autre."""
@@ -403,6 +438,9 @@ class HubConnector:
         async with self._lock:
             payload = build_payload(self.hass, options_from_entry(self.entry), self.boot_ts, self.results, await repair_titles(self.hass))
             payload["ord"] = bool(self.orders_enabled)   # le hub sait si cette installation accepte les ordres de mise à jour
+            self.dash_local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
+            if self.dash_local:
+                payload["dv"] = self.dash_local          # version du tableau de bord installé : le hub l'affiche et sait si elle est à jour
             headers = {"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}
             commands: list[dict] = []
             try:
@@ -419,6 +457,8 @@ class HubConnector:
                     commands = data.get("commands") or [] if ok else []
                     if ok and "tunnel" in data:
                         self.tunnel_ready = bool(data["tunnel"])
+                    if ok and "dash" in data:
+                        self.dash_hub = str(data["dash"] or "").lower()
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),
                                  "ts": data.get("ts"), "commands": commands}
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
@@ -427,6 +467,9 @@ class HubConnector:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if commands:
             self.entry.async_create_background_task(self.hass, self._run_commands(commands), "zelolar_hub_commands")
+        if self.dashboard_outdated and self.orders_enabled and not self._dash_failed_recently():
+            # le client a autorisé les ordres du hub : le tableau de bord se met à jour seul (sinon : bouton ou service)
+            self.entry.async_create_background_task(self.hass, self.async_update_dashboard(True), "zelolar_hub_dashboard")
 
     async def _run_commands(self, commands: list[dict]) -> None:
         """Seules ces actions sont exécutées : installer une mise à jour proposée (update.*) et redémarrer HA."""

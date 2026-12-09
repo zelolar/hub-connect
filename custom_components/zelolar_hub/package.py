@@ -165,3 +165,67 @@ def activate_dashboard(config_dir: Path, name: str) -> dict[str, Any]:
         shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
     cfg.write_text(text.rstrip("\n") + "\n" + DECLARATION, encoding="utf-8")
     return {"copie": True, "declare": True, "redemarrage": True, "note": "redémarrer Home Assistant pour voir le tableau de bord ZeloLar"}
+
+
+# --- Mise à jour du tableau de bord par le hub (le hub sert le YAML, hub-connect remplace le fichier installé) ---
+DASHBOARD_FILE = "dashboard_zelolar.yaml"
+MAX_DASHBOARD = 512 * 1024
+
+
+def dashboard_url(heartbeat_url: str) -> str:
+    """Adresse de api/dashboard.php, à côté de api/heartbeat.php."""
+    if heartbeat_url.endswith("heartbeat.php"):
+        return heartbeat_url[: -len("heartbeat.php")] + "dashboard.php"
+    return urljoin(heartbeat_url, "dashboard.php")
+
+
+def local_dashboard_sha(config_dir: Path) -> str:
+    """Somme du tableau de bord installé (vide si le fichier n'existe pas : le tableau de bord n'est pas activé)."""
+    f = config_dir / DASHBOARD_FILE
+    try:
+        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
+    except OSError:
+        return ""
+
+
+def check_dashboard(data: bytes) -> None:
+    """Refuse tout ce qui n'est pas un tableau de bord Lovelace lisible (jamais d'écrasement par un fichier invalide)."""
+    import yaml
+    if not data or len(data) > MAX_DASHBOARD:
+        raise PackageError("tableau de bord vide ou trop volumineux : refusé")
+    try:
+        doc = yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as err:
+        raise PackageError(f"tableau de bord illisible : {type(err).__name__}") from err
+    views = doc.get("views") if isinstance(doc, dict) else None
+    if not isinstance(views, list) or not views or not all(isinstance(v, dict) for v in views):
+        raise PackageError("tableau de bord sans vues : refusé")
+
+
+def apply_dashboard(config_dir: Path, data: bytes, sha: str) -> dict[str, Any]:
+    """Remplace dashboard_zelolar.yaml (ancien fichier gardé en .bak). Ne fait rien si le tableau de bord n'est pas activé chez le client."""
+    if hashlib.sha256(data).hexdigest() != sha.lower():
+        raise PackageError("somme de contrôle différente : tableau de bord refusé")
+    check_dashboard(data)
+    dst = config_dir / DASHBOARD_FILE
+    if not dst.is_file():
+        raise PackageError("tableau de bord ZeloLar non activé sur cette installation : rien à mettre à jour")
+    shutil.copy2(dst, config_dir / (DASHBOARD_FILE + ".bak"))
+    tmp = config_dir / (DASHBOARD_FILE + ".zl.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(dst)
+    return {"ok": True, "sha256": sha.lower(), "note": "tableau de bord mis à jour : recharger la page du navigateur (menu ⋮ > Rafraîchir)"}
+
+
+async def async_fetch_dashboard(session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> tuple[bytes, str]:
+    """Télécharge le tableau de bord servi par le hub ; renvoie (contenu, somme annoncée). Ne l'applique pas."""
+    try:
+        async with session.get(dashboard_url(heartbeat_url), headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            if r.status == 404:
+                raise PackageNone("aucun tableau de bord pour cette installation")
+            if r.status != 200:
+                raise PackageError(f"hub : HTTP {r.status}")
+            data = await r.content.read(MAX_DASHBOARD + 1)
+            return data, str(r.headers.get("X-Dashboard-Sha256", ""))
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise PackageError(f"hub injoignable ({type(err).__name__})") from err

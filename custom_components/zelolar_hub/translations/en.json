@@ -71,6 +71,9 @@
       },
       "install_tunnel": {
         "name": "Install the ZeloLar external access"
+      },
+      "update_dashboard": {
+        "name": "Update the ZeloLar dashboard"
       }
     }
   }

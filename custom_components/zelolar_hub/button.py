@@ -37,10 +37,13 @@ class InstallPackageButton(ButtonEntity):
         return {"package": self._hub.package.get("name"), "installe_ts": self._hub.package.get("installed_ts")}
 
     async def async_press(self) -> None:
-        """Installe sans redémarrer ; le résultat (fichiers, conflits, sauvegarde) est dans le journal et l'attribut du capteur « Dernier envoi »."""
+        """Installe puis redémarre Home Assistant si tout est valide (l'appui sur le bouton est la confirmation) ; en cas d'échec ou d'annulation, rien ne redémarre. Le résultat (fichiers, conflits, sauvegarde) est dans le journal et l'attribut du capteur « Dernier envoi »."""
         res = await self._hub.async_install_package(False)
         self._hub.package = {**self._hub.package, "install_result": {k: res.get(k) for k in ("ok", "error", "note", "sauvegarde", "conflits", "secrets_ajoutes")}}
         await self._hub._save()   # noqa: SLF001
+        if res.get("ok"):
+            self._hub._set_install("redémarrage en cours", "Home Assistant redémarre pour activer le package")   # noqa: SLF001
+            await self.hass.services.async_call("homeassistant", "restart", blocking=False)
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh))

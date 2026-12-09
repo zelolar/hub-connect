@@ -394,6 +394,7 @@ class HubConnector:
         await self._expire_grants()
         async with self._lock:
             payload = build_payload(self.hass, options_from_entry(self.entry), self.boot_ts, self.results, await repair_titles(self.hass))
+            payload["ord"] = bool(self.orders_enabled)   # le hub sait si cette installation accepte les ordres de mise à jour
             headers = {"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}
             commands: list[dict] = []
             try:

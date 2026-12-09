@@ -141,6 +141,7 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
 
     updates: list[str] = []
     upd: list[dict[str, Any]] = []
+    ent_reg = er.async_get(hass)
     for st in hass.states.async_all("update"):
         if st.state != "on":
             continue
@@ -150,6 +151,9 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
         item = {"e": st.entity_id, "t": title, "v": a.get("latest_version"), "i": a.get("installed_version")}
         if isinstance(a.get("release_url"), str):
             item["u"] = a["release_url"]
+        reg = ent_reg.async_get(st.entity_id)
+        if reg is not None and reg.platform:
+            item["k"] = str(reg.platform)[:20]    # type (hassio = add-on ou système, hacs, appareil…) : sert au regroupement des mises à jour
         upd.append(item)
 
     def attr(entity_id: str, name: str):

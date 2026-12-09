@@ -60,6 +60,9 @@
       },
       "install_state": {
         "name": "Installation du package"
+      },
+      "tunnel_state": {
+        "name": "Accès externe"
       }
     },
     "switch": {

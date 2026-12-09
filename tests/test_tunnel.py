@@ -146,3 +146,12 @@ def test_port_refuse_par_le_hub_n_interrompt_pas():
     s = Session(400, {"ok": False})
     trace = []
     assert asyncio.run(tn.async_report_port(s, "https://h/api/heartbeat.php", "t", 80, trace)) == "" and "ERR" in trace[0]
+
+
+def test_supervisor_present_par_socket_sinon_jeton(monkeypatch):
+    monkeypatch.delenv("SUPERVISOR_SOCKET", raising=False); monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    assert tn.supervisor_token() == ""                      # HA Container
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "abc")
+    assert tn.supervisor_token() == "abc"                   # anciennes versions de HA
+    monkeypatch.setenv("SUPERVISOR_SOCKET", "/run/supervisor.sock")
+    assert tn.supervisor_token() == "socket"                # HA récente : socket Unix, plus de jeton

@@ -88,28 +88,49 @@ async def async_report_port(session: aiohttp.ClientSession, heartbeat_url: str, 
         return ""
 
 
+def _socket() -> str:
+    """Socket Unix du Supervisor (Home Assistant 2026.x : remplace l'appel réseau avec SUPERVISOR_TOKEN, qui cessera de fonctionner en 2027.6.0)."""
+    return os.environ.get("SUPERVISOR_SOCKET", "")
+
+
 def supervisor_token() -> str:
-    """Jeton du Supervisor (présent seulement sur Home Assistant OS / Supervised)."""
-    return os.environ.get("SUPERVISOR_TOKEN", "")
+    """Indique la présence du Supervisor (HA OS / Supervised) : « socket » si le socket Unix existe, sinon l'ancien jeton (anciennes versions de HA), sinon vide (HA Container)."""
+    return "socket" if _socket() else os.environ.get("SUPERVISOR_TOKEN", "")
+
+
+async def _lire(r: aiohttp.ClientResponse, text: bool):
+    if text:
+        return await r.text()
+    try:
+        return await r.json(content_type=None)
+    except (ValueError, aiohttp.ClientError):
+        return {}
+
+
+async def _sup_raw(session: aiohttp.ClientSession, sup_token: str, method: str, path: str, payload: dict | None, timeout: int, text: bool):
+    """Un appel au Supervisor : par le socket Unix si présent (http://localhost, sans en-tête d'autorisation), sinon par le réseau avec l'ancien jeton."""
+    tmo = aiohttp.ClientTimeout(total=timeout)
+    sock = _socket()
+    if sock:
+        async with aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=sock)) as s:
+            async with s.request(method, "http://localhost" + path, json=payload, timeout=tmo) as r:
+                return r.status, await _lire(r, text)
+    async with session.request(method, SUPERVISOR + path, json=payload, headers={"Authorization": f"Bearer {sup_token}"}, timeout=tmo) as r:
+        return r.status, await _lire(r, text)
 
 
 async def _sup(session: aiohttp.ClientSession, sup_token: str, method: str, path: str, payload: dict | None = None, timeout: int = 60) -> tuple[int, Any]:
     """Appel de l'API du Supervisor ; renvoie (statut HTTP, corps JSON)."""
     try:
-        async with session.request(method, SUPERVISOR + path, json=payload, headers={"Authorization": f"Bearer {sup_token}"}, timeout=aiohttp.ClientTimeout(total=timeout)) as r:
-            try:
-                body = await r.json(content_type=None)
-            except (ValueError, aiohttp.ClientError):
-                body = {}
-            return r.status, body
-    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        return await _sup_raw(session, sup_token, method, path, payload, timeout, False)
+    except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as err:
         raise TunnelError("supervisor", f"Supervisor injoignable ({type(err).__name__})") from err
 
 
 async def _sup_text(session: aiohttp.ClientSession, sup_token: str, path: str) -> str:
     """Appel du Supervisor dont la réponse est du texte brut (journaux d'un add-on)."""
-    async with session.get(SUPERVISOR + path, headers={"Authorization": f"Bearer {sup_token}"}, timeout=aiohttp.ClientTimeout(total=20)) as r:
-        return (await r.text()) if r.status == 200 else f"(HTTP {r.status})"
+    st, txt = await _sup_raw(session, sup_token, "GET", path, None, 20, True)
+    return txt if st == 200 else f"(HTTP {st})"
 
 
 def _msg(body: Any, status: int) -> str:

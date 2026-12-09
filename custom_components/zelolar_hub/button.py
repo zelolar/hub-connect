@@ -1,10 +1,12 @@
 """Bouton « Installer le package ZeloLar » : visible seulement si le hub a fourni un package pour cette installation. L'appui est la confirmation."""
 from __future__ import annotations
 
+import time
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_UPDATE
@@ -81,7 +83,9 @@ class InstallTunnelButton(ButtonEntity):
         self.async_write_ha_state()
 
     async def async_press(self) -> None:
-        """Même action que le service installer_tunnel ; le résultat (sans secret) reste en attribut du bouton."""
+        """Même action que le service installer_tunnel ; le résultat (sans secret) reste en attribut du bouton et dans le capteur « Accès externe »."""
+        self._hub.tunnel_result = {"ok": None, "etat": "en cours"}
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         res = await self._hub.async_install_tunnel(False)
-        self._hub.tunnel_result = {k: res.get(k) for k in ("ok", "etape", "error", "host", "url")}
-        self.async_write_ha_state()
+        self._hub.tunnel_result = {k: res.get(k) for k in ("ok", "etape", "error", "host", "url", "addon", "addon_etat", "addon_journal")} | {"etat": "terminé", "ts": int(time.time())}
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)

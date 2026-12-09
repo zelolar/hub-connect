@@ -24,7 +24,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
-from .install import DEPENDANCES, async_download_dependency, prepare_install, rollback
+from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
 from .package import PackageError, PackageNone, activate_dashboard, async_fetch_package
 from .payload import build_payload, repair_titles
 
@@ -208,6 +208,13 @@ class HubConnector:
             res["note"] = "redémarrer Home Assistant pour activer le package"
         return res
 
+    async def _retirer_http_importe(self, _now=None) -> None:
+        """HA 2026.8+ : le bloc http: du package a été importé dans l'interface (entrée « http »), le bloc YAML n'a plus lieu d'être : on le retire (réparation « configuration YAML HTTP ignorée »)."""
+        if not self.hass.config_entries.async_entries("http"):
+            return
+        if await self.hass.async_add_executor_job(remove_imported_http_block, Path(self.hass.config.config_dir)):
+            _LOGGER.info("Bloc http: de ZeloLar retiré de configuration.yaml (déjà importé dans l'interface de Home Assistant)")
+
     async def _base_si_installe(self, _now=None) -> None:
         """Une fois le package installé : s'assure que les intégrations de base existent (cas d'un package installé avant leur ajout). Réessaie à chaque démarrage tant qu'une manque."""
         if self.package.get("installed_ts") and self.package.get("base_v") != BASE_V:
@@ -296,6 +303,7 @@ class HubConnector:
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 120, self._auto_package))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 180, self._base_si_installe))
+            self._unsubs.append(async_call_later(self.hass, START_DELAY + 240, self._retirer_http_importe))
             self._unsubs.append(async_track_time_interval(self.hass, self._auto_package, timedelta(hours=6)))
         self._unsubs.append(async_at_started(self.hass, _started))
 

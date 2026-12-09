@@ -102,3 +102,20 @@ def test_bloc_http_existant_jamais_modifie(tmp_path):
     r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
     cfg = (tmp_path / "configuration.yaml").read_text()
     assert "server_port: 8123" in cfg and "use_x_forwarded_for" not in cfg and "à compléter" in r["http"]
+
+
+def test_retrait_bloc_http_importe(tmp_path):
+    cfg = tmp_path / "configuration.yaml"
+    cfg.write_text("default_config:\n" + inst.HTTP_PROXY_BLOCK, encoding="utf-8")
+    assert inst.remove_imported_http_block(tmp_path) is True
+    assert "http:" not in cfg.read_text() and "default_config:" in cfg.read_text()
+    assert list((tmp_path / "zelolar_backup").glob("configuration.yaml.avant-retrait-http.*"))
+    assert inst.remove_imported_http_block(tmp_path) is False   # rien à retirer la seconde fois
+
+
+def test_retrait_bloc_http_jamais_celui_du_client(tmp_path):
+    cfg = tmp_path / "configuration.yaml"
+    txt = "http:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 10.0.0.1\n"
+    cfg.write_text(txt, encoding="utf-8")
+    assert inst.remove_imported_http_block(tmp_path) is False
+    assert cfg.read_text() == txt

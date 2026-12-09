@@ -148,6 +148,24 @@ HTTP_PROXY_BLOCK = (
 )
 
 
+def remove_imported_http_block(config_dir: Path) -> bool:
+    """Home Assistant 2026.8+ importe le bloc « http: » dans l'interface au premier démarrage, puis signale que le bloc YAML est ignoré.
+    Une fois l'import fait, retire UNIQUEMENT le bloc ajouté par ZeloLar (repéré à son commentaire), jamais un bloc écrit par le client. Sauvegarde avant. Renvoie True si retiré."""
+    cfg = config_dir / "configuration.yaml"
+    try:
+        txt = cfg.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if HTTP_PROXY_BLOCK not in txt:
+        return False
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    bak = config_dir / "zelolar_backup" / f"configuration.yaml.avant-retrait-http.{stamp}"
+    bak.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cfg, bak)
+    cfg.write_text(txt.replace(HTTP_PROXY_BLOCK, "", 1).rstrip("\n") + "\n", encoding="utf-8")
+    return True
+
+
 def _check_config_text(text: str) -> None:
     """Arrête AVANT toute copie si configuration.yaml ne peut pas être complété sans ambiguïté."""
     if re.search(r"(?m)^homeassistant\s*:", text) and not re.search(r"include_dir_named\s+packages", text):

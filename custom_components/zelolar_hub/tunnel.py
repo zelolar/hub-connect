@@ -134,7 +134,8 @@ async def _sup_text(session: aiohttp.ClientSession, sup_token: str, path: str) -
 
 
 def _msg(body: Any, status: int) -> str:
-    return str((body or {}).get("message") or f"HTTP {status}") if isinstance(body, dict) else f"HTTP {status}"
+    m = str((body or {}).get("message") or f"HTTP {status}") if isinstance(body, dict) else f"HTTP {status}"
+    return re.sub(r"'tunnel_token': '[^']*'", "'tunnel_token': '***'", m)
 
 
 def _trouver(addons: list, installes: bool) -> dict | None:
@@ -184,9 +185,18 @@ async def async_install_addon(session: aiohttp.ClientSession, sup_token: str, tu
         st, body = await call("POST", f"/store/addons/{slug}/install", timeout=900)
         if st != 200:
             raise TunnelError("installation", f"installation de l'add-on : {_msg(body, st)}")
-    st, body = await call("POST", f"/addons/{slug}/options", {"options": {"tunnel_token": tunnel_token}, "boot": "auto"})
+    # Le Supervisor remplace toutes les options d'un coup : on part des options actuelles (valeurs par défaut du schéma, dont
+    # additional_hosts, obligatoire) et on n'ajoute que le jeton.
+    st, body = await call("GET", f"/addons/{slug}/info")
+    opts: dict[str, Any] = {}
+    if st == 200 and isinstance(body, dict):
+        cur = ((body.get("data") or {}).get("options")) or {}
+        opts = dict(cur) if isinstance(cur, dict) else {}
+    opts.setdefault("additional_hosts", [])
+    opts["tunnel_token"] = tunnel_token
+    st, body = await call("POST", f"/addons/{slug}/options", {"options": opts, "boot": "auto"})
     if st != 200:
-        raise TunnelError("options", f"réglage de l'add-on : {_msg(body, st)}")
+        raise TunnelError("options", f"réglage de l'add-on : {_msg(body, st)}".replace(tunnel_token, "***"))
     st, body = await call("POST", f"/addons/{slug}/restart", timeout=120)
     if st != 200:
         st, body = await call("POST", f"/addons/{slug}/start", timeout=120)

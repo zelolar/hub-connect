@@ -68,7 +68,7 @@ def test_installation_complete_de_l_addon(monkeypatch):
     chemins = [c[:2] for c in calls]
     assert ("POST", "/store/repositories") in chemins and ("POST", "/store/addons/9074a8a4_cloudflared/install") in chemins
     opt = [c for c in calls if c[1].endswith("/options")][0]
-    assert opt[2] == {"options": {"tunnel_token": SECRET}, "boot": "auto"} and [c for c in calls if c[1].endswith("/restart")]
+    assert opt[2] == {"options": {"additional_hosts": [], "tunnel_token": SECRET}, "boot": "auto"} and [c for c in calls if c[1].endswith("/restart")]
 
 
 def test_addon_deja_installe_pas_de_reinstallation(monkeypatch):
@@ -155,3 +155,15 @@ def test_supervisor_present_par_socket_sinon_jeton(monkeypatch):
     assert tn.supervisor_token() == "abc"                   # anciennes versions de HA
     monkeypatch.setenv("SUPERVISOR_SOCKET", "/run/supervisor.sock")
     assert tn.supervisor_token() == "socket"                # HA récente : socket Unix, plus de jeton
+
+
+def test_options_gardent_les_options_actuelles_et_ne_fuitent_pas_le_jeton(monkeypatch):
+    def script(m, p, pl):
+        if (m, p) == ("GET", "/addons"): return 200, {"data": {"addons": [{"slug": "x_cloudflared", "name": "Cloudflared", "installed": True}]}}
+        if (m, p) == ("GET", "/addons/x_cloudflared/info"): return 200, {"data": {"options": {"additional_hosts": [{"hostname": "a", "service": "b"}], "log_level": "info"}}}
+        return 200, {"result": "ok"}
+    calls = _supervisor(monkeypatch, script)
+    asyncio.run(tn.async_install_addon(None, "sup", SECRET))
+    opt = [c for c in calls if c[1].endswith("/options")][0][2]["options"]
+    assert opt["additional_hosts"] == [{"hostname": "a", "service": "b"}] and opt["log_level"] == "info" and opt["tunnel_token"] == SECRET
+    assert "SECRET" not in tn._msg({"message": "Got {'tunnel_token': 'SECRET-123'}"}, 400)

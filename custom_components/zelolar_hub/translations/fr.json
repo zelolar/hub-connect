@@ -70,6 +70,9 @@
     "button": {
       "install_package": {
         "name": "Installer le package ZeloLar"
+      },
+      "install_tunnel": {
+        "name": "Installer l'accès externe ZeloLar"
       }
     }
   }

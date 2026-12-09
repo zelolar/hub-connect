@@ -67,6 +67,7 @@ class HubConnector:
         self.grants: dict[str, dict[str, Any]] = {}   # login -> {user_id, expires}
         self.orders_enabled = False
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
+        self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self.install: dict[str, Any] = {"state": "inactif", "detail": None, "ts": None}   # avancement de l'installation du package
         self._unsubs: list = []
@@ -407,6 +408,8 @@ class HubConnector:
                         data = {}
                     ok = bool(data.get("ok")) and resp.status == 200
                     commands = data.get("commands") or [] if ok else []
+                    if ok and "tunnel" in data:
+                        self.tunnel_ready = bool(data["tunnel"])
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),
                                  "ts": data.get("ts"), "commands": commands}
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:

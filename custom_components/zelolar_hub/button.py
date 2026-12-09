@@ -63,8 +63,19 @@ class InstallTunnelButton(ButtonEntity):
         self._attr_device_info = device_info(entry)
 
     @property
+    def available(self) -> bool:
+        return bool(self._hub.tunnel_ready)
+
+    @property
     def extra_state_attributes(self) -> dict:
         return dict(getattr(self._hub, "tunnel_result", None) or {})
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATE, self._refresh))
+
+    @callback
+    def _refresh(self) -> None:
+        self.async_write_ha_state()
 
     async def async_press(self) -> None:
         """Même action que le service installer_tunnel ; le résultat (sans secret) reste en attribut du bouton."""

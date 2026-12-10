@@ -239,7 +239,12 @@ async def async_fetch_dashboard(session: aiohttp.ClientSession, heartbeat_url: s
                 raise PackageNone("aucun tableau de bord pour cette installation")
             if r.status != 200:
                 raise PackageError(f"hub : HTTP {r.status}")
-            data = await r.content.read(MAX_DASHBOARD + 1)
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):   # read(n) ne rend qu'un morceau : on lit tout le corps, plafonné
+                buf += chunk
+                if len(buf) > MAX_DASHBOARD:
+                    break
+            data = bytes(buf)
             return data, str(r.headers.get("X-Dashboard-Sha256", ""))
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         raise PackageError(f"hub injoignable ({type(err).__name__})") from err

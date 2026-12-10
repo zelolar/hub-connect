@@ -203,3 +203,31 @@ def test_refresh_package_depose_la_derniere_version_ou_garde_l_existant():
     assert asyncio.run(run(inchange))[0] is cur
     r = asyncio.run(run(muet)); assert r[0] is cur and "injoignable" in r[1]
     r = asyncio.run(run(aucun)); assert r[0] is cur and "aucun package" in r[1]
+
+
+def test_fetch_dashboard_lit_tout_le_corps_en_plusieurs_morceaux():
+    """Un tableau de bord reçu en plusieurs morceaux doit être lu en entier (sinon la somme de contrôle ne correspond jamais)."""
+    import asyncio
+    corps = b"views:\n" + b"- title: x\n" * 20000
+
+    class Contenu:
+        async def iter_chunked(self, n):
+            for i in range(0, len(corps), 4096):
+                yield corps[i:i + 4096]
+
+        async def read(self, n=-1):          # comportement d'aiohttp : ne rend que ce qui est déjà arrivé
+            return corps[:4096]
+
+    class Rep:
+        status = 200
+        headers = {"X-Dashboard-Sha256": "abc"}
+        content = Contenu()
+
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    class Sess:
+        def get(self, *a, **k): return Rep()
+
+    data, sha = asyncio.run(pkg.async_fetch_dashboard(Sess(), "https://h/api/heartbeat.php", "t"))
+    assert data == corps and sha == "abc"

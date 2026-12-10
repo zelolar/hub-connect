@@ -154,6 +154,29 @@ FRONTEND_ICONS_BLOCK = (
 )
 
 
+FRONTEND_ICONS_URL = "/local/community/zelolar-icons/zelolar-icons.js"
+
+
+def add_frontend_icons(cfg_text: str) -> tuple[str, str]:
+    """Charge le jeu d'icônes dès le démarrage de HA. Renvoie (texte, résultat) ; résultat : « ajouté », « déjà présent » ou une note (texte inchangé).
+    HAOS fournit déjà « frontend: themes: … » : on n'insère que deux lignes sous « frontend: », dans l'indentation du bloc, jamais autre chose."""
+    if FRONTEND_ICONS_URL in cfg_text:
+        return cfg_text, "déjà présent"
+    m = re.search(r"(?m)^frontend[ \t]*:[ \t]*(#.*)?$", cfg_text)
+    if not m:
+        if re.search(r"(?m)^frontend\s*:", cfg_text):
+            return cfg_text, "bloc frontend: sous une forme inhabituelle : ajouter extra_module_url à la main (facultatif)"
+        return cfg_text.rstrip("\n") + "\n" + FRONTEND_ICONS_BLOCK, "ajouté"
+    reste = cfg_text[m.end():]
+    bloc = re.match(r"(?:\n(?:[ \t]+.*|[ \t]*|#.*))*", reste).group(0)   # lignes du bloc : indentées, vides ou commentaires
+    if re.search(r"(?m)^[ \t]+extra_module_url\s*:", bloc):
+        return cfg_text, "extra_module_url déjà utilisé : ajouter " + FRONTEND_ICONS_URL + " à la main (facultatif)"
+    suivant = re.search(r"\n([ \t]+)\S", bloc)
+    ind = suivant.group(1) if suivant else "  "
+    ajout = f"\n{ind}# ZeloLar : jeu d'icones du menu (charge au demarrage de HA)\n{ind}extra_module_url:\n{ind}  - {FRONTEND_ICONS_URL}"
+    return cfg_text[:m.end()] + ajout + cfg_text[m.end():], "ajouté"
+
+
 def remove_imported_http_block(config_dir: Path) -> bool:
     """Home Assistant 2026.8+ importe le bloc « http: » dans l'interface au premier démarrage, puis signale que le bloc YAML est ignoré.
     Une fois l'import fait, retire UNIQUEMENT le bloc ajouté par ZeloLar (repéré à son commentaire), jamais un bloc écrit par le client. Sauvegarde avant. Renvoie True si retiré."""
@@ -301,16 +324,14 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
             res["http"] = "bloc http ajouté (proxy du tunnel)"
         elif not re.search(r"use_x_forwarded_for", cfg_text):
             res["http"] = "bloc http: déjà présent sans use_x_forwarded_for : à compléter à la main pour l'accès externe"
-        # logo du menu : le jeu d'icônes doit être chargé dès le démarrage de HA (les ressources des tableaux de bord ne le sont qu'à l'ouverture d'un tableau de bord). Jamais de modification d'un bloc frontend: existant.
-        if not re.search(r"(?m)^frontend\s*:", cfg_text):
-            extra += FRONTEND_ICONS_BLOCK
-            res["frontend"] = "jeu d'icônes chargé au démarrage de HA"
-        elif "zelolar-icons" not in cfg_text:
-            res["frontend"] = "bloc frontend: déjà présent : le logo du menu n'apparaîtra qu'après l'ouverture d'un tableau de bord (ajouter extra_module_url à la main, facultatif)"
-        if extra:
+        # logo du menu : le jeu d'icônes doit être chargé dès le démarrage de HA (les ressources des tableaux de bord ne le sont qu'à l'ouverture d'un tableau de bord).
+        cfg_text, fr = add_frontend_icons(cfg_text)
+        frontend_modifie = fr == "ajouté"
+        res["frontend"] = "jeu d'icônes chargé au démarrage de HA" if fr in ("ajouté", "déjà présent") else fr
+        if extra or frontend_modifie:
             save_backup("configuration.yaml")
             cfg.write_text(cfg_text.rstrip("\n") + "\n" + extra, encoding="utf-8")
-            res["configuration"] = "complétée (" + ", ".join(x for x, y in (("packages", "include_dir_named packages" in extra), ("pyscript", "pyscript:" in extra), ("http", "http:" in extra), ("frontend", "frontend:" in extra)) if y) + ")"
+            res["configuration"] = "complétée (" + ", ".join(x for x, y in (("packages", "include_dir_named packages" in extra), ("pyscript", "pyscript:" in extra), ("http", "http:" in extra), ("frontend", frontend_modifie)) if y) + ")"
         else:
             res["configuration"] = "déjà prête"
 

@@ -130,9 +130,34 @@ def test_bloc_frontend_icones_ajoute_ou_laisse(tmp_path):
     assert (tmp_path / "configuration.yaml").read_text() == "default_config:\n"
 
 
-def test_bloc_frontend_existant_jamais_modifie(tmp_path):
-    texte = "default_config:\nfrontend:\n  themes: !include_dir_merge_named themes\n"
+def test_bloc_frontend_haos_complete_sous_les_themes(tmp_path):
+    """HAOS fournit déjà « frontend: themes: … » : seules deux lignes sont insérées, dans l'indentation du bloc."""
+    texte = "default_config:\n\n# themes\nfrontend:\n  themes: !include_dir_merge_named themes\n\nautomation: !include automations.yaml\n"
     (tmp_path / "configuration.yaml").write_text(texte, encoding="utf-8")
     r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
     cfg = (tmp_path / "configuration.yaml").read_text()
-    assert "extra_module_url" not in cfg and "themes: !include_dir_merge_named themes" in cfg and "tableau de bord" in r["frontend"]
+    assert "themes: !include_dir_merge_named themes" in cfg and "automation: !include automations.yaml" in cfg
+    ligne = [l for l in cfg.splitlines() if "extra_module_url" in l][0]
+    assert ligne.startswith("  extra_module_url:") and "  - /local/community/zelolar-icons/zelolar-icons.js" in cfg
+    assert cfg.index("frontend:") < cfg.index("extra_module_url") < cfg.index("automation:")
+    assert "frontend" in r["configuration"]
+    import yaml
+    class L(yaml.SafeLoader): pass
+    for tag in ("!include_dir_merge_named", "!include_dir_named", "!include", "!secret"): L.add_constructor(tag, lambda l, n: None)
+    d = yaml.load(cfg, Loader=L)
+    assert d["frontend"]["extra_module_url"] == ["/local/community/zelolar-icons/zelolar-icons.js"]
+    r2 = inst.add_frontend_icons(cfg)
+    assert r2 == (cfg, "déjà présent")   # idempotent
+    inst.rollback(tmp_path, Path(r["sauvegarde"]))
+    assert (tmp_path / "configuration.yaml").read_text() == texte
+
+
+def test_bloc_frontend_indentation_quatre_espaces(tmp_path):
+    t, res = inst.add_frontend_icons("frontend:\n    themes: x\nhttp:\n  a: 1\n")
+    assert res == "ajouté" and "    extra_module_url:\n      - /local/community/zelolar-icons/zelolar-icons.js" in t and t.endswith("http:\n  a: 1\n")
+
+
+def test_bloc_frontend_extra_module_deja_utilise(tmp_path):
+    texte = "frontend:\n  extra_module_url:\n    - /local/x.js\n"
+    t, res = inst.add_frontend_icons(texte)
+    assert t == texte and "à la main" in res

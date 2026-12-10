@@ -1,32 +1,20 @@
-"""Modules d'affichage du tableau de bord ZeloLar (card-mod, button-card, weather-chart-card) : téléchargés depuis GitHub, version et somme figées,
-déposés dans /config/www/community/<nom>/ (même emplacement que le Marketplace) et déclarés comme ressources du tableau de bord.
-Au mieux : une erreur ici ne fait jamais échouer l'installation du package."""
+"""Modules d'affichage du tableau de bord ZeloLar : Hub Connect n'en est que le moteur. La liste, les versions et les fichiers viennent du hub (api/modules.php) ;
+Hub Connect télécharge, contrôle la somme, dépose dans /config/www/community/<dossier>/ (même emplacement que le Marketplace) et déclare les ressources du tableau de bord.
+Changer un module ou sa version se fait sur le hub : jamais de nouvelle version de Hub Connect. Au mieux : une erreur ici ne fait jamais échouer l'installation du package."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin
 
 import aiohttp
 
 _LOGGER = logging.getLogger(__name__)
 MAX_MODULE = 2 * 1024 * 1024
-FRONT_V = 1          # à incrémenter quand la liste ou une version change : refait l'installation au démarrage suivant
 COMMUNITY = "www/community"
-
-MODULES: list[dict[str, str]] = [
-    {"nom": "card-mod", "dossier": "lovelace-card-mod", "fichier": "card-mod.js", "version": "4.2.1",
-     "url": "https://raw.githubusercontent.com/thomasloven/lovelace-card-mod/v4.2.1/card-mod.js",
-     "sha256": "5e7e71ad61796f59070f8c4621e69fa8e71a9864d0be0922bc4dbc72f990cd35"},
-    {"nom": "button-card", "dossier": "button-card", "fichier": "button-card.js", "version": "7.1.1",
-     "url": "https://github.com/custom-cards/button-card/releases/download/v7.1.1/button-card.js",
-     "sha256": "c0a6266473621edb052170eb4a8793f634c568115e7ec0f9e928a64d3f290521"},
-    {"nom": "weather-chart-card", "dossier": "weather-chart-card", "fichier": "weather-chart-card.js", "version": "2.4.11",
-     "url": "https://raw.githubusercontent.com/mlamberts78/weather-chart-card/V2.4.11/dist/weather-chart-card.js",
-     "sha256": "5e6324144cf683d54e2c3b3801a48713dd0087b0cf035beebf69d0e2120cee92"},
-]
-
 
 def module_path(config_dir: Path, mod: dict[str, str]) -> Path:
     return config_dir / COMMUNITY / mod["dossier"] / mod["fichier"]
@@ -50,13 +38,47 @@ def write_module(config_dir: Path, mod: dict[str, str], data: bytes) -> None:
     p.write_bytes(data)
 
 
-async def async_fetch_module(session: aiohttp.ClientSession, mod: dict[str, str]) -> bytes:
+def modules_url(heartbeat_url: str) -> str:
+    """Adresse de api/modules.php, à côté de api/heartbeat.php."""
+    if heartbeat_url.endswith("heartbeat.php"):
+        return heartbeat_url[: -len("heartbeat.php")] + "modules.php"
+    return urljoin(heartbeat_url, "modules.php")
+
+
+def modules_sha(mods: list[dict[str, str]]) -> str:
+    """Somme d'ensemble, calculée comme le hub (lignes « nom:sha256 » triées) : sert à savoir si l'installé est à jour."""
+    return hashlib.sha256("\n".join(sorted(f"{m['nom']}:{m['sha256']}" for m in mods)).encode()).hexdigest()
+
+
+def _valide(m: Any) -> bool:
+    """Un module annoncé par le hub : noms sûrs (aucun chemin), somme de 64 hexadécimaux."""
+    import re
+    return (isinstance(m, dict) and re.fullmatch(r"[a-z0-9-]+", str(m.get("nom", ""))) is not None and re.fullmatch(r"[A-Za-z0-9._-]+", str(m.get("dossier", ""))) is not None
+            and re.fullmatch(r"[A-Za-z0-9._-]+\.js", str(m.get("fichier", ""))) is not None and re.fullmatch(r"[0-9a-f]{64}", str(m.get("sha256", ""))) is not None
+            and re.fullmatch(r"[0-9A-Za-z._-]{1,20}", str(m.get("version", ""))) is not None)
+
+
+async def async_fetch_manifest(session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> list[dict[str, str]]:
     try:
-        async with session.get(mod["url"], timeout=aiohttp.ClientTimeout(total=60)) as r:
+        async with session.get(modules_url(heartbeat_url) + "?info=1", headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=30)) as r:
+            if r.status == 404:
+                return []
+            if r.status != 200:
+                raise ValueError(f"hub : HTTP {r.status}")
+            data = await r.json(content_type=None)
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise ValueError(f"hub injoignable ({type(err).__name__})") from err
+    mods = [m for m in (data.get("modules") if isinstance(data, dict) else None) or [] if _valide(m)]
+    return mods[:10]
+
+
+async def async_fetch_module(session: aiohttp.ClientSession, heartbeat_url: str, token: str, mod: dict[str, str]) -> bytes:
+    try:
+        async with session.get(modules_url(heartbeat_url) + "?f=" + mod["nom"], headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise ValueError(f"{mod['nom']} : HTTP {r.status}")
             data = await r.content.read(MAX_MODULE + 1)
-    except aiohttp.ClientError as err:
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         raise ValueError(f"{mod['nom']} injoignable ({type(err).__name__})") from err
     if len(data) > MAX_MODULE:
         raise ValueError(f"{mod['nom']} : fichier trop volumineux")
@@ -89,23 +111,27 @@ async def async_register_resource(hass: Any, mod: dict[str, str]) -> str:
     return "déclaré"
 
 
-async def async_install_frontend(hass: Any, session: aiohttp.ClientSession) -> dict[str, str]:
-    """Installe les trois modules. Renvoie {nom: résultat}. Un module en échec n'empêche pas les autres."""
+async def async_install_frontend(hass: Any, session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> dict[str, Any]:
+    """Installe les modules annoncés par le hub. Renvoie {"modules": {nom: résultat}, "sha": somme d'ensemble installée ("" si tout n'est pas en place)}."""
     cfg = Path(hass.config.config_dir)
+    try:
+        mods = await async_fetch_manifest(session, heartbeat_url, token)
+    except ValueError as err:
+        return {"modules": {"hub": f"erreur : {err}"}, "sha": ""}
     out: dict[str, str] = {}
-    for mod in MODULES:
+    for mod in mods:
         try:
             if await hass.async_add_executor_job(module_present, cfg, mod):
                 etat = "présent"
             else:
-                data = await async_fetch_module(session, mod)
+                data = await async_fetch_module(session, heartbeat_url, token, mod)
                 await hass.async_add_executor_job(write_module, cfg, mod, data)
                 etat = "téléchargé"
             out[mod["nom"]] = etat + ", " + await async_register_resource(hass, mod)
         except Exception as err:   # noqa: BLE001
             _LOGGER.warning("Module d'affichage %s : %s", mod["nom"], err)
             out[mod["nom"]] = f"erreur : {err}"
-    return out
+    return {"modules": out, "sha": modules_sha(mods) if mods and frontend_ok(out) else ""}
 
 
 def frontend_ok(result: dict[str, str]) -> bool:

@@ -24,7 +24,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
-from .frontend import FRONT_V, async_install_frontend, frontend_ok
+from .frontend import async_install_frontend
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
 from .package import (PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha)
@@ -71,6 +71,9 @@ class HubConnector:
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
         self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
+        self.mods_hub = ""                      # somme des modules d'affichage que le hub sert (réponse du heartbeat)
+        self.mods_local = ""                    # somme de ceux que Hub Connect a installés (mémorisée avec le package)
+        self.mods_result: dict[str, Any] = {}   # dernier résultat d'installation des modules (sans secret)
         self.dash_result: dict[str, Any] = {}   # dernier résultat de mise à jour du tableau de bord (sans secret)
         self._dash_busy = False
         self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
@@ -83,6 +86,7 @@ class HubConnector:
         self.orders_enabled = bool(data.get("orders", False))
         self.results = list(data.get("results", []))[-3:]
         self.package = data.get("package") if isinstance(data.get("package"), dict) else {}
+        self.mods_local = str(data.get("mods") or "")
         self.grants = {k: v for k, v in (data.get("grants") or {}).items() if _ACCESS_LOGIN.match(k) and isinstance(v, dict)}
         # Au démarrage de HA : nouvelle heure de démarrage. Après un simple rechargement : on garde l'ancienne.
         if self.hass.state == CoreState.running and data.get("boot"):
@@ -92,7 +96,7 @@ class HubConnector:
             await self._save()
 
     async def _save(self) -> None:
-        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants, "package": self.package})
+        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants, "package": self.package, "mods": self.mods_local})
 
     async def async_set_orders(self, enabled: bool) -> None:
         self.orders_enabled = enabled
@@ -252,24 +256,30 @@ class HubConnector:
         if await self.hass.async_add_executor_job(remove_imported_http_block, Path(self.hass.config.config_dir)):
             _LOGGER.info("Bloc http: de ZeloLar retiré de configuration.yaml (déjà importé dans l'interface de Home Assistant)")
 
-    async def _modules_affichage(self) -> dict[str, str]:
-        """Télécharge card-mod, button-card et weather-chart-card (voir frontend.py) ; au mieux, ne fait jamais échouer l'installation."""
+    async def _modules_affichage(self, auto: bool = False) -> dict[str, Any]:
+        """Installe / met à jour les modules d'affichage servis par le hub (voir frontend.py). Au mieux : ne fait jamais échouer l'installation du package."""
         try:
-            res = await async_install_frontend(self.hass, async_get_clientsession(self.hass))
+            res = await async_install_frontend(self.hass, async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
         except Exception as err:   # noqa: BLE001
             _LOGGER.warning("Modules d'affichage : %s", err)
-            return {"erreur": str(err)}
-        if frontend_ok(res):
-            self.package = {**self.package, "front_v": FRONT_V}
+            res = {"modules": {"hub": f"erreur : {err}"}, "sha": ""}
+        self.mods_result = {**res, "auto": auto, "ts": int(time.time()), "hub_sha": self.mods_hub}
+        if res.get("sha"):
+            self.mods_local = res["sha"]
             await self._save()
-        return res
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        return res["modules"]
+
+    @property
+    def modules_outdated(self) -> bool:
+        return bool(self.mods_hub and self.package.get("installed_ts") and self.mods_hub != self.mods_local)
 
     async def _base_si_installe(self, _now=None) -> None:
         """Une fois le package installé : s'assure que les intégrations de base existent (cas d'un package installé avant leur ajout). Réessaie à chaque démarrage tant qu'une manque."""
         if self.package.get("installed_ts") and self.package.get("base_v") != BASE_V:
             await self.async_integrations_base()
-        if self.package.get("installed_ts") and self.package.get("front_v") != FRONT_V:
-            await self._modules_affichage()
+        if self.package.get("installed_ts") and not self.mods_local and self.mods_hub:
+            await self._modules_affichage()      # première installation des modules (les mises à jour suivantes : ordres autorisés, voir async_send)
 
     async def async_integrations_base(self) -> dict[str, str]:
         """Ajoute (si absentes) les intégrations natives sans identifiant qui alimentent le socle (vue Système, météo). Renvoie {domaine: résultat}.
@@ -475,6 +485,8 @@ class HubConnector:
                         self.tunnel_ready = bool(data["tunnel"])
                     if ok and "dash" in data:
                         self.dash_hub = str(data["dash"] or "").lower()
+                    if ok and "mods" in data:
+                        self.mods_hub = str(data["mods"] or "").lower()
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),
                                  "ts": data.get("ts"), "commands": commands}
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:
@@ -486,6 +498,9 @@ class HubConnector:
         if self.dashboard_outdated and self.orders_enabled and not self._dash_failed_recently():
             # le client a autorisé les ordres du hub : le tableau de bord se met à jour seul (sinon : bouton ou service)
             self.entry.async_create_background_task(self.hass, self.async_update_dashboard(True), "zelolar_hub_dashboard")
+        if self.modules_outdated and self.orders_enabled and time.time() - float(self.mods_result.get("ts") or 0) > 3600:
+            # mise à jour des modules d'affichage décidée sur le hub : appliquée seule si les ordres sont autorisés (au plus une tentative par heure)
+            self.entry.async_create_background_task(self.hass, self._modules_affichage(True), "zelolar_hub_modules")
 
     async def _run_commands(self, commands: list[dict]) -> None:
         """Seules ces actions sont exécutées : installer une mise à jour proposée (update.*) et redémarrer HA."""

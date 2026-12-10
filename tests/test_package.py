@@ -182,3 +182,24 @@ def test_mise_a_jour_refusee_somme_fausse_ou_fichier_invalide_ou_non_active(tmp_
     with pytest.raises(pkg.PackageError):
         pkg.apply_dashboard(tmp_path, OK_DASH, hashlib.sha256(OK_DASH).hexdigest())   # tableau de bord non activé : rien n'est créé
     assert not f.exists()
+
+
+def test_refresh_package_depose_la_derniere_version_ou_garde_l_existant():
+    import asyncio
+    """Le bouton d'installation récupère d'abord la dernière version ; hub muet ou package inchangé : on garde l'existant, sans échec."""
+    cur = {"name": "I-003", "sha256": "aaa"}
+    async def run(fetch):
+        orig = pkg.async_fetch_package
+        pkg.async_fetch_package = fetch
+        try:
+            return await pkg.async_refresh_package(None, None, "https://h/api/heartbeat.php", "t", cur)
+        finally:
+            pkg.async_fetch_package = orig
+    async def neuf(*a, **k): return {"name": "I-003", "sha256": "bbb"}
+    async def inchange(*a, **k): return None
+    async def muet(*a, **k): raise pkg.PackageError("hub injoignable (TimeoutError)")
+    async def aucun(*a, **k): raise pkg.PackageNone("aucun package")
+    assert asyncio.run(run(neuf))[0]["sha256"] == "bbb"
+    assert asyncio.run(run(inchange))[0] is cur
+    r = asyncio.run(run(muet)); assert r[0] is cur and "injoignable" in r[1]
+    r = asyncio.run(run(aucun)); assert r[0] is cur and "aucun package" in r[1]

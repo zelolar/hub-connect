@@ -26,7 +26,7 @@ from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, 
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
-from .package import (PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
+from .package import (async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha)
 from .payload import build_payload, repair_titles
 
@@ -202,9 +202,13 @@ class HubConnector:
         """Enveloppe : suit l'avancement, quel que soit le résultat."""
         if self.install["state"] == "en cours":
             return {"ok": False, "error": "une installation est déjà en cours"}
-        self._set_install("en cours", "sauvegarde et copie des fichiers")
+        self._set_install("en cours", "récupération de la dernière version du package")
         try:
+            self.package, note_pkg = await async_refresh_package(self.hass, async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN], self.package)
+            await self._save()
+            self._set_install("en cours", "sauvegarde et copie des fichiers")
             res = await self._install_package(restart)
+            res["package"] = note_pkg
         except Exception as err:   # noqa: BLE001
             self._set_install("erreur", f"{type(err).__name__}: {err}")
             raise

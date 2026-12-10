@@ -128,6 +128,20 @@ async def async_fetch_package(hass, session: aiohttp.ClientSession, heartbeat_ur
     return result
 
 
+async def async_refresh_package(hass, session: aiohttp.ClientSession, heartbeat_url: str, token: str, current: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Avant d'installer : dépose la dernière version du package si le hub en propose une plus récente. Ne fait jamais échouer l'installation :
+    hub injoignable ou aucun package -> on garde ce qui est déjà déposé. Renvoie (package à retenir, note)."""
+    try:
+        res = await async_fetch_package(hass, session, heartbeat_url, token, str(current.get("sha256", "")))
+    except PackageNone:
+        return current, "aucun package pour cette installation"
+    except PackageError as err:
+        return current, f"dernière version non récupérée ({err}) : package déjà déposé utilisé"
+    if res:
+        return res, "package mis à jour avant l'installation"
+    return current, "package déjà à jour"
+
+
 DECLARATION = """
 # --- ZeloLar : tableau de bord (ajouté par zelolar_hub.activer_dashboard) ---
 lovelace:

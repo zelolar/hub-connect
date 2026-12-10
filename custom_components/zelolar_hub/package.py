@@ -135,7 +135,7 @@ lovelace:
     zelolar-app:
       mode: yaml
       title: ZeloLar
-      icon: mdi:home-automation
+      icon: zelolar:logo
       show_in_sidebar: true
       filename: dashboard_zelolar.yaml
 """

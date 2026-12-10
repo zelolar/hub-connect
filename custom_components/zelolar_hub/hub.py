@@ -409,7 +409,8 @@ class HubConnector:
                 timeout=aiohttp.ClientTimeout(total=10),
             ) as resp:
                 data = await resp.json(content_type=None) if resp.status == 200 else {}
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+            _LOGGER.debug("Interrogation du hub impossible : %s", err)
             return
         commands = data.get("commands") if isinstance(data, dict) else None
         if commands:
@@ -445,9 +446,11 @@ class HubConnector:
     async def _grant_admin(self, login: str, password: str, ttl: int) -> bool:
         """Crée un compte administrateur temporaire (nom et mot de passe fournis par le hub)."""
         if not _ACCESS_LOGIN.match(login) or len(password) < 16 or login in self.grants:
+            _LOGGER.warning("Accès administrateur refusé : identifiant ou mot de passe reçu invalide, ou accès déjà créé (%s)", login)
             return False
         prov = next((p for p in self.hass.auth.auth_providers if p.type == "homeassistant"), None)
         if prov is None:
+            _LOGGER.warning("Accès administrateur impossible : le fournisseur d'authentification « homeassistant » est absent (fournisseurs : %s)", [p.type for p in self.hass.auth.auth_providers])
             return False
         await prov.async_initialize()
         await prov.async_add_auth(login, password)
@@ -534,6 +537,7 @@ class HubConnector:
                     await self.async_send()
                 elif action in ("grant_admin", "revoke_admin"):
                     login = str(cmd.get("login") or "")
+                    _LOGGER.info("Ordre reçu du hub : %s (%s)", action, login)
                     try:
                         if action == "grant_admin":
                             ok = await self._grant_admin(login, str(cmd.get("password") or ""), int(cmd.get("ttl") or 3600))

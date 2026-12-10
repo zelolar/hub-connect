@@ -77,7 +77,13 @@ async def async_register_resource(hass: Any, mod: dict[str, str]) -> str:
         await res.async_load()
         res.loaded = True
     for it in res.async_items():
-        if str(it.get("url", "")).split("?")[0].endswith("/" + mod["fichier"]):
+        url = str(it.get("url", ""))
+        if url.split("?")[0].endswith("/" + mod["fichier"]):
+            if url == module_url(mod) or not url.startswith("/local/community/"):
+                return "déjà déclaré"          # même version, ou installé par le Marketplace : on n'y touche pas
+            if hasattr(res, "async_update_item") and it.get("id"):
+                await res.async_update_item(it["id"], {"res_type": "module", "url": module_url(mod)})   # nouvelle version : change ?v= pour vider le cache du navigateur
+                return "mis à jour"
             return "déjà déclaré"
     await res.async_create_item({"res_type": "module", "url": module_url(mod)})
     return "déclaré"

@@ -64,6 +64,11 @@ class Res:
     async def async_create_item(self, d):
         self.items.append(d)
 
+    async def async_update_item(self, i, d):
+        for it in self.items:
+            if it.get("id") == i:
+                it.update(d)
+
 
 def _hass(res):
     fake = types.ModuleType("homeassistant.components.lovelace")
@@ -99,3 +104,9 @@ def test_frontend_ok():
     assert fe.frontend_ok({"a": "téléchargé, déclaré"})
     assert not fe.frontend_ok({"a": "erreur : x"})
     assert not fe.frontend_ok({})
+
+
+def test_nouvelle_version_met_a_jour_la_ressource():
+    r = Res([{"id": "a1", "url": "/local/community/dx/x.js?v=0.9"}])
+    assert asyncio.run(fe.async_register_resource(_hass(r), _mod())) == "mis à jour"
+    assert r.items[0]["url"] == "/local/community/dx/x.js?v=1.0"

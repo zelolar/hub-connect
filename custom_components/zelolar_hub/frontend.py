@@ -77,7 +77,13 @@ async def async_fetch_module(session: aiohttp.ClientSession, heartbeat_url: str,
         async with session.get(modules_url(heartbeat_url) + "?f=" + mod["nom"], headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200:
                 raise ValueError(f"{mod['nom']} : HTTP {r.status}")
-            data = await r.content.read(MAX_MODULE + 1)
+            chunks, total = [], 0
+            async for chunk in r.content.iter_chunked(65536):   # read(n) ne rend qu'un morceau : on lit tout le corps, plafonné
+                total += len(chunk)
+                if total > MAX_MODULE:
+                    raise ValueError(f"{mod['nom']} : fichier trop volumineux")
+                chunks.append(chunk)
+            data = b"".join(chunks)
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         raise ValueError(f"{mod['nom']} injoignable ({type(err).__name__})") from err
     if len(data) > MAX_MODULE:

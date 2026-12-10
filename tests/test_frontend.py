@@ -130,7 +130,9 @@ class Rep:
     def content(self):
         b = self.body
         class C:
-            async def read(self, n): return b[:n]
+            async def iter_chunked(self, n):
+                for i in range(0, len(b), 5):
+                    yield b[i:i + 5]
         return C()
 
 
@@ -174,3 +176,54 @@ def test_nouvelle_version_met_a_jour_la_ressource():
     r = Res([{"id": "a1", "url": "/local/community/dx/x.js?v=0.9"}])
     assert asyncio.run(fe.async_register_resource(_hass(r), _mod())) == "mis à jour"
     assert r.items[0]["url"] == "/local/community/dx/x.js?v=1.0"
+
+
+def test_telechargement_module_en_plusieurs_morceaux():
+    """Un gros module arrive en plusieurs morceaux : il doit être lu en entier (sinon somme de contrôle fausse)."""
+    data = b"x" * 300000
+
+    class Content:
+        async def iter_chunked(self, n):
+            for i in range(0, len(data), 8192):
+                yield data[i:i + 8192]
+
+    class Resp:
+        status = 200
+        content = Content()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    class Sess:
+        def get(self, *a, **k): return Resp()
+
+    got = asyncio.run(fe.async_fetch_module(Sess(), "https://h/api/heartbeat.php", "t", _mod(data)))
+    assert got == data
+
+
+def test_module_trop_volumineux_refuse():
+    class Content:
+        async def iter_chunked(self, n):
+            for _ in range(40):
+                yield b"x" * 65536
+
+    class Resp:
+        status = 200
+        content = Content()
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+
+    class Sess:
+        def get(self, *a, **k): return Resp()
+
+    try:
+        asyncio.run(fe.async_fetch_module(Sess(), "https://h/api/heartbeat.php", "t", _mod()))
+        assert False
+    except ValueError as err:
+        assert "volumineux" in str(err)
+
+
+def test_version_du_connecteur_identique_au_manifeste():
+    import json
+    base = Path(__file__).parent.parent / "custom_components" / "zelolar_hub"
+    ver = json.loads((base / "manifest.json").read_text())["version"]
+    assert f'CONNECTOR_VERSION = "{ver}"' in (base / "const.py").read_text()

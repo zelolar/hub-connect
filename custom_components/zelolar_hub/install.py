@@ -148,6 +148,12 @@ HTTP_PROXY_BLOCK = (
 )
 
 
+FRONTEND_ICONS_BLOCK = (
+    "\n# --- ZeloLar : jeu d'icones du menu (charge au demarrage de HA, sinon le logo manque tant qu'aucun tableau de bord n'a ete ouvert) ---\n"
+    "frontend:\n  extra_module_url:\n    - /local/community/zelolar-icons/zelolar-icons.js\n"
+)
+
+
 def remove_imported_http_block(config_dir: Path) -> bool:
     """Home Assistant 2026.8+ importe le bloc « http: » dans l'interface au premier démarrage, puis signale que le bloc YAML est ignoré.
     Une fois l'import fait, retire UNIQUEMENT le bloc ajouté par ZeloLar (repéré à son commentaire), jamais un bloc écrit par le client. Sauvegarde avant. Renvoie True si retiré."""
@@ -295,10 +301,16 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
             res["http"] = "bloc http ajouté (proxy du tunnel)"
         elif not re.search(r"use_x_forwarded_for", cfg_text):
             res["http"] = "bloc http: déjà présent sans use_x_forwarded_for : à compléter à la main pour l'accès externe"
+        # logo du menu : le jeu d'icônes doit être chargé dès le démarrage de HA (les ressources des tableaux de bord ne le sont qu'à l'ouverture d'un tableau de bord). Jamais de modification d'un bloc frontend: existant.
+        if not re.search(r"(?m)^frontend\s*:", cfg_text):
+            extra += FRONTEND_ICONS_BLOCK
+            res["frontend"] = "jeu d'icônes chargé au démarrage de HA"
+        elif "zelolar-icons" not in cfg_text:
+            res["frontend"] = "bloc frontend: déjà présent : le logo du menu n'apparaîtra qu'après l'ouverture d'un tableau de bord (ajouter extra_module_url à la main, facultatif)"
         if extra:
             save_backup("configuration.yaml")
             cfg.write_text(cfg_text.rstrip("\n") + "\n" + extra, encoding="utf-8")
-            res["configuration"] = "complétée (" + ", ".join(x for x, y in (("packages", "include_dir_named packages" in extra), ("pyscript", "pyscript:" in extra), ("http", "http:" in extra)) if y) + ")"
+            res["configuration"] = "complétée (" + ", ".join(x for x, y in (("packages", "include_dir_named packages" in extra), ("pyscript", "pyscript:" in extra), ("http", "http:" in extra), ("frontend", "frontend:" in extra)) if y) + ")"
         else:
             res["configuration"] = "déjà prête"
 

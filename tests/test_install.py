@@ -119,3 +119,20 @@ def test_retrait_bloc_http_jamais_celui_du_client(tmp_path):
     cfg.write_text(txt, encoding="utf-8")
     assert inst.remove_imported_http_block(tmp_path) is False
     assert cfg.read_text() == txt
+
+
+def test_bloc_frontend_icones_ajoute_ou_laisse(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert "extra_module_url:" in cfg and "/local/community/zelolar-icons/zelolar-icons.js" in cfg and "frontend" in r["configuration"]
+    inst.rollback(tmp_path, Path(r["sauvegarde"]))
+    assert (tmp_path / "configuration.yaml").read_text() == "default_config:\n"
+
+
+def test_bloc_frontend_existant_jamais_modifie(tmp_path):
+    texte = "default_config:\nfrontend:\n  themes: !include_dir_merge_named themes\n"
+    (tmp_path / "configuration.yaml").write_text(texte, encoding="utf-8")
+    r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES), DEP)
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert "extra_module_url" not in cfg and "themes: !include_dir_merge_named themes" in cfg and "tableau de bord" in r["frontend"]

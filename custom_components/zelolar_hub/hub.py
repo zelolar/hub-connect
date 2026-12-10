@@ -24,6 +24,7 @@ from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
+from .frontend import FRONT_V, async_install_frontend, frontend_ok
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
 from .package import (PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha)
@@ -232,6 +233,7 @@ class HubConnector:
             await self.hass.async_add_executor_job(rollback, cfg_dir, Path(res["sauvegarde"]))
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
         res["integrations"] = await self.async_integrations_base()
+        res["modules"] = await self._modules_affichage()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -250,10 +252,24 @@ class HubConnector:
         if await self.hass.async_add_executor_job(remove_imported_http_block, Path(self.hass.config.config_dir)):
             _LOGGER.info("Bloc http: de ZeloLar retiré de configuration.yaml (déjà importé dans l'interface de Home Assistant)")
 
+    async def _modules_affichage(self) -> dict[str, str]:
+        """Télécharge card-mod, button-card et weather-chart-card (voir frontend.py) ; au mieux, ne fait jamais échouer l'installation."""
+        try:
+            res = await async_install_frontend(self.hass, async_get_clientsession(self.hass))
+        except Exception as err:   # noqa: BLE001
+            _LOGGER.warning("Modules d'affichage : %s", err)
+            return {"erreur": str(err)}
+        if frontend_ok(res):
+            self.package = {**self.package, "front_v": FRONT_V}
+            await self._save()
+        return res
+
     async def _base_si_installe(self, _now=None) -> None:
         """Une fois le package installé : s'assure que les intégrations de base existent (cas d'un package installé avant leur ajout). Réessaie à chaque démarrage tant qu'une manque."""
         if self.package.get("installed_ts") and self.package.get("base_v") != BASE_V:
             await self.async_integrations_base()
+        if self.package.get("installed_ts") and self.package.get("front_v") != FRONT_V:
+            await self._modules_affichage()
 
     async def async_integrations_base(self) -> dict[str, str]:
         """Ajoute (si absentes) les intégrations natives sans identifiant qui alimentent le socle (vue Système, météo). Renvoie {domaine: résultat}.

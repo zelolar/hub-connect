@@ -474,6 +474,10 @@ class HubConnector:
             self.dash_local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
             if self.dash_local:
                 payload["dv"] = self.dash_local          # version du tableau de bord installé : le hub l'affiche et sait si elle est à jour
+            r = self.dash_result
+            if r and r.get("ts"):
+                # issue de la dernière mise à jour du tableau de bord : le hub affiche un refus (sinon il n'est visible que dans le journal de HA)
+                payload["dr"] = {"ok": bool(r.get("ok")), "e": str(r.get("error") or "")[:200], "ts": int(r["ts"]), "sha": str(r.get("hub_sha") or "")[:8], "auto": bool(r.get("auto"))}
             headers = {"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}
             commands: list[dict] = []
             try:

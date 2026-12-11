@@ -242,6 +242,7 @@ class HubConnector:
             return {"ok": False, "annule": True, "error": "configuration invalide : installation annulée, /config remis comme avant", "details": errors[:10]}
         res["integrations"] = await self.async_integrations_base()
         res["modules"] = await self._modules_affichage()
+        res["tableau_defaut"] = await self._definir_tableau_defaut()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -252,6 +253,22 @@ class HubConnector:
         else:
             res["note"] = "redémarrer Home Assistant pour activer le package"
         return res
+
+    async def _definir_tableau_defaut(self) -> bool:
+        """Tableau de bord ZeloLar = tableau de bord par défaut du système (HA 2025.12+ : Paramètres > Tableaux de bord). Uniquement à l'installation d'un package
+        (jamais sur les installations existantes) et seulement si aucun défaut n'a été choisi ; un choix existant (ou celui d'un utilisateur) n'est pas écrasé."""
+        try:
+            from homeassistant.components.frontend.storage import async_system_store
+            store = await async_system_store(self.hass)
+            core = dict((getattr(store, "data", None) or {}).get("core") or {})
+            if core.get("default_panel") not in (None, "", "lovelace", "home"):
+                return False
+            core["default_panel"] = "zelolar-app"
+            await store.async_set_item("core", core)
+            return True
+        except Exception as err:   # noqa: BLE001 : HA plus ancien ou structure changée : sans conséquence
+            _LOGGER.info("Tableau de bord par défaut non défini : %s", err)
+            return False
 
     async def _retirer_http_importe(self, _now=None) -> None:
         """HA 2026.8+ : le bloc http: du package a été importé dans l'interface (entrée « http »), le bloc YAML n'a plus lieu d'être : on le retire (réparation « configuration YAML HTTP ignorée »)."""

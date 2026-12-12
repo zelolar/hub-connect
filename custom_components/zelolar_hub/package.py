@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import json
 import logging
 import re
 import shutil
@@ -142,8 +143,16 @@ async def async_refresh_package(hass, session: aiohttp.ClientSession, heartbeat_
     return current, "package déjà à jour"
 
 
+ADMIN_BLOCK = """    zelolar-admin:
+      mode: yaml
+      title: ZeloLar Admin
+      icon: mdi:shield-account
+      show_in_sidebar: true
+      require_admin: true
+      filename: dashboard_zelolar_admin.yaml
+"""
 DECLARATION = """
-# --- ZeloLar : tableau de bord (ajouté par zelolar_hub.activer_dashboard) ---
+# --- ZeloLar : tableaux de bord (ajouté par zelolar_hub.activer_dashboard) ---
 lovelace:
   dashboards:
     zelolar-app:
@@ -152,33 +161,83 @@ lovelace:
       icon: zelolar:logo
       show_in_sidebar: true
       filename: dashboard_zelolar.yaml
-"""
+""" + ADMIN_BLOCK
+
+# Vues réservées à ZeloLar (compte administrateur) : elles vont dans un second tableau de bord « require_admin », jamais visible du client (compte non administrateur).
+ADMIN_PATHS = ("parametrage", "reste-a-faire")
+ADMIN_FILE = "dashboard_zelolar_admin.yaml"
+SHA_FILE = "dashboard_zelolar.sha"   # somme du tableau de bord complet servi par le hub, avec celle du fichier client écrit (les deux fichiers sont issus d'un seul YAML)
+
+
+def split_dashboard(data: bytes) -> tuple[bytes, bytes | None]:
+    """Sépare le YAML du hub : (vues du client, vues d'administration ou None s'il n'y en a pas / s'il ne reste rien pour le client)."""
+    import yaml
+    doc = yaml.safe_load(data.decode("utf-8"))
+    views = doc.get("views") if isinstance(doc, dict) else None
+    if not isinstance(views, list):
+        return data, None
+    adm = [v for v in views if v.get("path") in ADMIN_PATHS]
+    cli = [v for v in views if v.get("path") not in ADMIN_PATHS]
+    if not adm or not cli:
+        return data, None
+    def dump(title: str, vs: list) -> bytes:
+        return yaml.safe_dump({"title": title, "views": vs}, allow_unicode=True, sort_keys=False, width=100000).encode("utf-8")
+    return dump(str(doc.get("title") or "ZeloLar"), cli), dump("ZeloLar Admin", adm)
+
+
+def _write_atomic(dst: Path, data: bytes) -> None:
+    if dst.exists():
+        shutil.copy2(dst, dst.with_name(dst.name + ".bak"))
+    tmp = dst.with_name(dst.name + ".zl.tmp")
+    tmp.write_bytes(data)
+    tmp.replace(dst)
+
+
+def write_dashboards(config_dir: Path, data: bytes, sha: str) -> dict[str, Any]:
+    """Écrit le tableau de bord client (+ celui d'administration s'il est déclaré dans configuration.yaml) et mémorise la somme du YAML complet."""
+    cfg = config_dir / "configuration.yaml"
+    text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    cli, adm = split_dashboard(data) if ADMIN_FILE in text else (data, None)
+    _write_atomic(config_dir / DASHBOARD_FILE, cli)
+    if adm is not None:
+        _write_atomic(config_dir / ADMIN_FILE, adm)
+    (config_dir / SHA_FILE).write_text(json.dumps({"full": sha.lower(), "client": hashlib.sha256(cli).hexdigest()}), encoding="utf-8")
+    return {"admin": adm is not None}
 
 
 def activate_dashboard(config_dir: Path, name: str) -> dict[str, Any]:
-    """Copie le tableau de bord du package déposé vers /config et le déclare dans configuration.yaml. Jamais appelé automatiquement.
+    """Copie le tableau de bord du package déposé vers /config et le déclare dans configuration.yaml (client + administration). Jamais appelé automatiquement.
 
     Prudent : sauvegarde l'ancien fichier (.bak), n'ajoute la déclaration que si configuration.yaml n'a ni « lovelace: » ni référence au fichier,
-    sinon la laisse à faire à la main. Un redémarrage de Home Assistant est nécessaire pour voir le tableau de bord."""
+    sinon la laisse à faire à la main. Un redémarrage de Home Assistant est nécessaire pour voir un tableau de bord nouvellement déclaré."""
     stem = name[:-4] if name.endswith(".zip") else name
     src = config_dir / FOLDER / stem / "config" / "dashboard_zelolar.yaml"
     if not stem or not src.is_file():
         raise PackageError("aucun tableau de bord dans le package déposé : lancer d'abord telecharger_package")
-    dst = config_dir / "dashboard_zelolar.yaml"
-    if dst.exists():
-        shutil.copy2(dst, config_dir / "dashboard_zelolar.yaml.bak")
-    shutil.copy2(src, dst)
+    data = src.read_bytes()
     cfg = config_dir / "configuration.yaml"
     text = cfg.read_text(encoding="utf-8") if cfg.exists() else ""
+    res: dict[str, Any]
+    anchor = "      filename: dashboard_zelolar.yaml\n"
     if "dashboard_zelolar.yaml" in text:
-        return {"copie": True, "declare": True, "redemarrage": False, "note": "déjà déclaré : rechargez le navigateur"}
-    if re.search(r"(?m)^lovelace\s*:", text):
-        return {"copie": True, "declare": False, "redemarrage": False,
-                "note": "configuration.yaml contient déjà « lovelace: » : ajouter à la main le bloc « zelolar-app » de config/dashboard_zelolar.declaration.yaml"}
-    if cfg.exists():
-        shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
-    cfg.write_text(text.rstrip("\n") + "\n" + DECLARATION, encoding="utf-8")
-    return {"copie": True, "declare": True, "redemarrage": True, "note": "redémarrer Home Assistant pour voir le tableau de bord ZeloLar"}
+        if ADMIN_FILE in text:
+            res = {"declare": True, "redemarrage": False, "note": "déjà déclaré : rechargez le navigateur"}
+        elif anchor in text:
+            shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
+            cfg.write_text(text.replace(anchor, anchor + ADMIN_BLOCK, 1), encoding="utf-8")
+            res = {"declare": True, "redemarrage": True, "note": "tableau de bord d'administration ajouté : redémarrer Home Assistant"}
+        else:
+            res = {"declare": False, "redemarrage": False, "note": "bloc « zelolar-app » modifié à la main : ajouter « zelolar-admin » (config/dashboard_zelolar.declaration.yaml)"}
+    elif re.search(r"(?m)^lovelace\s*:", text):
+        res = {"declare": False, "redemarrage": False,
+               "note": "configuration.yaml contient déjà « lovelace: » : ajouter à la main les blocs « zelolar-app » et « zelolar-admin » de config/dashboard_zelolar.declaration.yaml"}
+    else:
+        if cfg.exists():
+            shutil.copy2(cfg, config_dir / "configuration.yaml.zelolar.bak")
+        cfg.write_text(text.rstrip("\n") + "\n" + DECLARATION, encoding="utf-8")
+        res = {"declare": True, "redemarrage": True, "note": "redémarrer Home Assistant pour voir le tableau de bord ZeloLar"}
+    write_dashboards(config_dir, data, hashlib.sha256(data).hexdigest())
+    return {"copie": True, **res}
 
 
 # --- Mise à jour du tableau de bord par le hub (le hub sert le YAML, hub-connect remplace le fichier installé) ---
@@ -197,7 +256,16 @@ def local_dashboard_sha(config_dir: Path) -> str:
     """Somme du tableau de bord installé (vide si le fichier n'existe pas : le tableau de bord n'est pas activé)."""
     f = config_dir / DASHBOARD_FILE
     try:
-        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else ""
+        if not f.is_file():
+            return ""
+        own = hashlib.sha256(f.read_bytes()).hexdigest()
+        try:
+            m = json.loads((config_dir / SHA_FILE).read_text(encoding="utf-8"))
+            if m.get("client") == own and m.get("full"):
+                return str(m["full"])      # fichier client inchangé depuis notre écriture : somme du YAML complet du hub
+        except (OSError, ValueError):
+            pass
+        return own
     except OSError:
         return ""
 
@@ -221,13 +289,9 @@ def apply_dashboard(config_dir: Path, data: bytes, sha: str) -> dict[str, Any]:
     if hashlib.sha256(data).hexdigest() != sha.lower():
         raise PackageError("somme de contrôle différente : tableau de bord refusé")
     check_dashboard(data)
-    dst = config_dir / DASHBOARD_FILE
-    if not dst.is_file():
+    if not (config_dir / DASHBOARD_FILE).is_file():
         raise PackageError("tableau de bord ZeloLar non activé sur cette installation : rien à mettre à jour")
-    shutil.copy2(dst, config_dir / (DASHBOARD_FILE + ".bak"))
-    tmp = config_dir / (DASHBOARD_FILE + ".zl.tmp")
-    tmp.write_bytes(data)
-    tmp.replace(dst)
+    write_dashboards(config_dir, data, sha)
     return {"ok": True, "sha256": sha.lower(), "note": "tableau de bord mis à jour : recharger la page du navigateur (menu ⋮ > Rafraîchir)"}
 
 

@@ -231,3 +231,59 @@ def test_fetch_dashboard_lit_tout_le_corps_en_plusieurs_morceaux():
 
     data, sha = asyncio.run(pkg.async_fetch_dashboard(Sess(), "https://h/api/heartbeat.php", "t"))
     assert data == corps and sha == "abc"
+
+
+DASH = "title: ZeloLar\nviews:\n- {title: Bienvenue, path: bienvenue}\n- {title: Pack, path: pack-confort}\n- {title: Paramétrage, path: parametrage}\n- {title: À finaliser, path: reste-a-faire}\n"
+
+
+def _depose_dash(tmp_path, texte=DASH):
+    d = tmp_path / "zelolar_package/CH__socle/config"
+    d.mkdir(parents=True)
+    (d / "dashboard_zelolar.yaml").write_text(texte, encoding="utf-8")
+
+
+def test_tableau_admin_separe_du_client(tmp_path):
+    import yaml
+    _depose_dash(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+    r = pkg.activate_dashboard(tmp_path, "CH__socle.zip")
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert r["declare"] and "zelolar-admin:" in cfg and "require_admin: true" in cfg
+    cli = yaml.safe_load((tmp_path / "dashboard_zelolar.yaml").read_text(encoding="utf-8"))
+    adm = yaml.safe_load((tmp_path / "dashboard_zelolar_admin.yaml").read_text(encoding="utf-8"))
+    assert [v["path"] for v in cli["views"]] == ["bienvenue", "pack-confort"]       # rien d'administration chez le client
+    assert [v["path"] for v in adm["views"]] == ["parametrage", "reste-a-faire"]
+    full = pkg.hashlib.sha256(DASH.encode()).hexdigest()
+    assert pkg.local_dashboard_sha(tmp_path) == full                                 # somme du YAML complet du hub, pas du fichier client
+
+
+def test_mise_a_jour_automatique_garde_la_separation(tmp_path):
+    import yaml
+    _depose_dash(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("default_config:\n")
+    pkg.activate_dashboard(tmp_path, "CH__socle.zip")
+    nv = (DASH + "- {title: Autre, path: pack-energie}\n").encode()
+    sha = pkg.hashlib.sha256(nv).hexdigest()
+    pkg.apply_dashboard(tmp_path, nv, sha)
+    cli = yaml.safe_load((tmp_path / "dashboard_zelolar.yaml").read_text(encoding="utf-8"))
+    assert "parametrage" not in [v["path"] for v in cli["views"]] and "pack-energie" in [v["path"] for v in cli["views"]]
+    assert pkg.local_dashboard_sha(tmp_path) == sha
+
+
+def test_ancienne_declaration_completee(tmp_path):
+    _depose_dash(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("default_config:\n\n# --- ZeloLar ---\nlovelace:\n  dashboards:\n    zelolar-app:\n      mode: yaml\n      title: ZeloLar\n      icon: zelolar:logo\n      show_in_sidebar: true\n      filename: dashboard_zelolar.yaml\n")
+    r = pkg.activate_dashboard(tmp_path, "CH__socle.zip")
+    cfg = (tmp_path / "configuration.yaml").read_text()
+    assert r["redemarrage"] and cfg.count("zelolar-admin:") == 1 and cfg.index("zelolar-admin:") > cfg.index("zelolar-app:")
+    assert (tmp_path / "dashboard_zelolar_admin.yaml").is_file()
+
+
+def test_sans_declaration_admin_le_client_garde_tout(tmp_path):
+    """Config à la main sans bloc admin : on n'enlève jamais les vues d'administration sans pouvoir les servir ailleurs."""
+    import yaml
+    _depose_dash(tmp_path)
+    (tmp_path / "configuration.yaml").write_text("lovelace:\n  dashboards:\n    zelolar-app:\n      filename: dashboard_zelolar.yaml  # perso\n")
+    pkg.activate_dashboard(tmp_path, "CH__socle.zip")
+    cli = yaml.safe_load((tmp_path / "dashboard_zelolar.yaml").read_text(encoding="utf-8"))
+    assert len(cli["views"]) == 4 and not (tmp_path / "dashboard_zelolar_admin.yaml").exists()

@@ -285,7 +285,7 @@ class HubConnector:
             from .backup import agent_id, notify_listeners
             notify_listeners(self.hass)
             if actif:
-                await self._definir_sauvegarde_auto()   # client inscrit à la sauvegarde ZeloLar : la sauvegarde native doit tourner aussi (sans écraser un réglage existant)
+                _LOGGER.warning("Sauvegarde automatique ZeloLar : %s", await self._definir_sauvegarde_auto())   # client inscrit à la sauvegarde ZeloLar : la sauvegarde native doit tourner aussi (sans écraser un réglage existant)
             await self._appliquer_sauvegarde_hub(agent_id(self.entry.entry_id), actif)
         except Exception as err:   # noqa: BLE001 : au mieux ; la sauvegarde native n'est jamais touchée
             _LOGGER.info("Sauvegarde ZeloLar : planification non modifiée : %s", err)
@@ -342,8 +342,12 @@ class HubConnector:
             if manager is None:
                 return "sauvegarde HA absente"
             data = manager.config.data
-            if getattr(data, "automatic_backups_configured", False) or getattr(data.schedule, "state", None) != ScheduleState.NEVER:
+            if getattr(data, "automatic_backups_configured", False):
                 return "déjà configurée"
+            if getattr(data.schedule, "state", None) != ScheduleState.NEVER:
+                # une planification existe déjà (réglée à la main, ou posée par un essai précédent) : on la garde, on marque seulement la configuration comme faite
+                manager.config.update(automatic_backups_configured=True)
+                return "planification existante conservée"
             agents = [a for a in manager.backup_agents if a.endswith(".local")]
             if not agents:
                 return "aucun stockage local"

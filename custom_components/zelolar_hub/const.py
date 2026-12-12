@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 DOMAIN = "zelolar_hub"
-CONNECTOR_VERSION = "0.9.34"   # à garder identique à manifest.json
+CONNECTOR_VERSION = "0.9.35"   # à garder identique à manifest.json
 
 CONF_URL = "url"
 CONF_TOKEN = "token"
@@ -20,4 +20,4 @@ RESULT_SETTLE = 25         # secondes entre la fin d'une installation et l'envoi
 MAX_COMMANDS = 3
 
 SIGNAL_UPDATE = f"{DOMAIN}_update"
-IGNORED_PLATFORMS = {"browser_mod", "mobile_app", "music_assistant"}
+IGNORED_PLATFORMS = {"browser_mod", "mobile_app", "music_assistant", "cert_expiry"}

@@ -8,6 +8,7 @@ Une « spec » décrit comment obtenir une valeur :
   {"entity": "sensor.x", "as": "str"}          texte
   {"entity": "sensor.x", "as": "bool", "true": ["ligado"]}   1 / 0 (par défaut : on, ligado, connected, true)
   {"entity": "sensor.x", "attr": "vms", "path": [0, "etat"], "as": "str"}   valeur dans un attribut imbriqué
+  {"ptr": "input_text.entity_x"}               comme "entity", l'identifiant du capteur étant lu dans cet input_text (pointeur ZeloLar)
   {"sum": ["sensor.a", "sensor.b"]}            somme
   {"count": [...]} / {"count_on": [...]}       nombre d'entités / nombre d'entités à « on »
   {"since": "sensor.debut"}                    heures écoulées depuis une date
@@ -71,6 +72,11 @@ def resolve(spec: Any, get: StateGetter, now_ts: float) -> Any:
         return None
     if "const" in spec:
         return spec["const"]
+    if "ptr" in spec:                  # pointeur : l'input_text contient l'identifiant du vrai capteur
+        target = get(spec["ptr"])[0]
+        if target in BAD or "." not in str(target):
+            return None
+        spec = {**{k: v for k, v in spec.items() if k != "ptr"}, "entity": str(target)}
     if "sum" in spec:
         parts = [_to_num(_read({"entity": e}, get)) for e in spec["sum"]]
         return None if any(p is None for p in parts) else round(sum(parts), spec.get("round", 1))

@@ -105,6 +105,15 @@ class MappingTest(unittest.TestCase):
         for block, fields in EXAMPLE.items():
             self.assertLessEqual(set(fields), allowed[block], block)
 
+    def test_pointer_default_map(self):
+        st = {"input_text.entity_cpu": ("sensor.srv_cpu", {}), "input_text.entity_ram": ("", {}),
+              "input_text.entity_router": ("binary_sensor.router_online", {}), "input_text.entity_wan_ip_publico": ("sensor.wan_ip", {})}
+        g = lambda e: st.get(e) or STATES.get(e, (None, {}))
+        h = mapping.resolve_block(profiles.DEFAULT_MAP["host"], g, NOW)
+        self.assertEqual(h, {"n": "Serveur", "cpu": 17})          # pointeur vide : champ absent
+        n = mapping.resolve_block(profiles.DEFAULT_MAP["net"], g, NOW)
+        self.assertEqual(n, {"gw": 1, "ip": "203.0.113.10"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -79,6 +79,7 @@ class HubConnector:
         self.dash_result: dict[str, Any] = {}   # dernier résultat de mise à jour du tableau de bord (sans secret)
         self._dash_busy = False
         self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
+        self.save_hub = False                  # option « Sauvegarde ZeloLar » cochée dans la fiche du hub : copie distante des sauvegardes de HA
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self.install: dict[str, Any] = {"state": "inactif", "detail": None, "ts": None}   # avancement de l'installation du package
         self._unsubs: list = []
@@ -89,6 +90,7 @@ class HubConnector:
         self.results = list(data.get("results", []))[-3:]
         self.package = data.get("package") if isinstance(data.get("package"), dict) else {}
         self.mods_local = str(data.get("mods") or "")
+        self.save_hub = bool(data.get("save_hub", False))
         self.grants = {k: v for k, v in (data.get("grants") or {}).items() if _ACCESS_LOGIN.match(k) and isinstance(v, dict)}
         # Au démarrage de HA : nouvelle heure de démarrage. Après un simple rechargement : on garde l'ancienne.
         if self.hass.state == CoreState.running and data.get("boot"):
@@ -98,7 +100,7 @@ class HubConnector:
             await self._save()
 
     async def _save(self) -> None:
-        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants, "package": self.package, "mods": self.mods_local})
+        await self._store.async_save({"boot": self.boot_ts, "orders": self.orders_enabled, "results": self.results[-3:], "grants": self.grants, "package": self.package, "mods": self.mods_local, "save_hub": self.save_hub})
 
     async def async_set_orders(self, enabled: bool) -> None:
         self.orders_enabled = enabled
@@ -272,6 +274,34 @@ class HubConnector:
         except Exception as err:   # noqa: BLE001 : HA plus ancien ou structure changée : sans conséquence
             _LOGGER.info("Tableau de bord par défaut non défini : %s", err)
             return False
+
+    async def _changer_sauvegarde_hub(self, actif: bool) -> None:
+        """L'option « Sauvegarde ZeloLar » a changé dans la fiche : l'agent apparaît ou disparaît, la planification de HA suit."""
+        self.save_hub = actif
+        await self._save()
+        try:
+            from .backup import agent_id, notify_listeners
+            notify_listeners(self.hass)
+            await self._appliquer_sauvegarde_hub(agent_id(self.entry.entry_id), actif)
+        except Exception as err:   # noqa: BLE001 : au mieux ; la sauvegarde native n'est jamais touchée
+            _LOGGER.info("Sauvegarde ZeloLar : planification non modifiée : %s", err)
+
+    async def _appliquer_sauvegarde_hub(self, aid: str, actif: bool) -> None:
+        """Ajoute (ou retire) la copie distante aux sauvegardes automatiques de HA, chiffrées par un mot de passe propre à l'installation."""
+        import secrets
+        from homeassistant.components.backup import DATA_MANAGER
+        manager = self.hass.data.get(DATA_MANAGER)
+        if manager is None:
+            return
+        cb = manager.config.data.create_backup
+        params = dict(cb.to_dict()) if hasattr(cb, "to_dict") else dict(cb)
+        agents = [a for a in (params.get("agent_ids") or []) if a != aid]
+        if actif:
+            agents.append(aid)
+            if not params.get("password"):
+                params["password"] = secrets.token_urlsafe(18)   # affiché dans HA : Paramètres > Système > Sauvegardes (kit de secours à conserver)
+        params["agent_ids"] = agents
+        manager.config.update(create_backup=params)
 
     async def _definir_sauvegarde_auto(self) -> str:
         """Sauvegarde native de HA activée par défaut (tous les jours à 03:00, 7 copies, stockage local) sur une installation neuve.
@@ -547,6 +577,8 @@ class HubConnector:
                         self.dash_hub = str(data["dash"] or "").lower()
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
+                    if ok and "save" in data and bool(data["save"]) != self.save_hub:
+                        self.entry.async_create_background_task(self.hass, self._changer_sauvegarde_hub(bool(data["save"])), "zelolar_hub_save")
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),
                                  "ts": data.get("ts"), "commands": commands}
             except (aiohttp.ClientError, asyncio.TimeoutError) as err:

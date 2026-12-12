@@ -715,5 +715,17 @@ class HubConnector:
                     self.results = (self.results + [{"id": cid, "ok": ok}])[-3:]
                     await self._save()
                     await self.async_send()
+                elif action == "install_package":
+                    _LOGGER.info("Ordre reçu du hub : installer le package ZeloLar")
+                    try:
+                        res = await self.async_install_package(restart=True)
+                        ok = bool(res.get("ok"))
+                    except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
+                        _LOGGER.warning("Installation du package refusée : %s", err)
+                        ok = False
+                    if not ok:   # succès : HA redémarre, le hub le confirme avec la nouvelle empreinte du package
+                        self.results = (self.results + [{"id": cid, "ok": False}])[-3:]
+                        await self._save()
+                        await self.async_send()
                 elif action == "restart":
                     await self.hass.services.async_call("homeassistant", "restart", blocking=False)

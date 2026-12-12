@@ -161,3 +161,19 @@ def test_bloc_frontend_extra_module_deja_utilise(tmp_path):
     texte = "frontend:\n  extra_module_url:\n    - /local/x.js\n"
     t, res = inst.add_frontend_icons(texte)
     assert t == texte and "à la main" in res
+
+
+def test_pack_retire_fichiers_poses_par_nous_enleves(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    deux = dict(FILES, **{"config/packages/musica.yaml": "m: 1\n", "config/pyscript/musica.py": "# mus\n", "config/packages/piscina.yaml": "p: 1\n"})
+    inst.prepare_install(tmp_path, _deposer(tmp_path, deux, "CH__confort"), DEP)
+    assert (tmp_path / "packages/musica.yaml").is_file()
+    (tmp_path / "packages/piscina.yaml").write_text("modifie par le client\n", encoding="utf-8")   # touché par le client : conservé
+    r = inst.prepare_install(tmp_path, _deposer(tmp_path, FILES, "CH__socle"), DEP)
+    assert sorted(r["retires"]) == ["packages/musica.yaml", "pyscript/musica.py"]
+    assert not (tmp_path / "packages/musica.yaml").exists() and not (tmp_path / "pyscript/musica.py").exists()
+    assert (tmp_path / "packages/piscina.yaml").read_text() == "modifie par le client\n" and "packages/piscina.yaml" in r["conflits"]
+    assert (tmp_path / "packages/a.yaml").is_file()
+    assert (Path(r["sauvegarde"]) / "files/packages/musica.yaml").is_file()      # récupérable
+    inst.rollback(tmp_path, Path(r["sauvegarde"]))
+    assert (tmp_path / "packages/musica.yaml").is_file() and (tmp_path / "pyscript/musica.py").is_file()   # annulation : tout revient

@@ -290,6 +290,23 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
                 res["mis_a_jour"].append(rel)
             else:                                         # fichier du client ou modifié par lui : on n'y touche pas
                 res["conflits"].append(rel)
+        # packs retirés : les fichiers que NOUS avions posés (jamais modifiés depuis) et que le nouveau package ne contient plus sont enlevés ;
+        # sinon helpers, scripts et automatisations d'un pack décoché continueraient de tourner (et de signaler des erreurs).
+        res["retires"] = []
+        voulus = {rel for _, rel in _plan(pkg)}
+        for rel in sorted(manifest):
+            if rel in voulus or rel.startswith(FOLDER):
+                continue
+            dst = config_dir / rel
+            if not dst.is_file():
+                manifest.pop(rel, None)
+            elif _sha(dst) == manifest[rel]:
+                save_backup(rel)
+                dst.unlink()
+                manifest.pop(rel, None)
+                res["retires"].append(rel)
+            else:
+                res["conflits"].append(rel)       # modifié par le client : on n'y touche pas
         write_undo()
 
         # secrets manquants : valeurs sans danger (à renseigner ensuite) ; un code PIN reçoit une valeur aléatoire

@@ -79,6 +79,7 @@ class HubConnector:
         self.dash_result: dict[str, Any] = {}   # dernier résultat de mise à jour du tableau de bord (sans secret)
         self._dash_busy = False
         self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
+        self._sauvegarde_verifiee = False      # état de la copie distante réappliqué une fois depuis ce démarrage
         self._cle_envoyee = False              # la clé de chiffrement des sauvegardes a été remise au hub (depuis ce démarrage)
         self.save_hub = False                  # option « Sauvegarde ZeloLar » cochée dans la fiche du hub : copie distante des sauvegardes de HA
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
@@ -283,6 +284,8 @@ class HubConnector:
         try:
             from .backup import agent_id, notify_listeners
             notify_listeners(self.hass)
+            if actif:
+                await self._definir_sauvegarde_auto()   # client inscrit à la sauvegarde ZeloLar : la sauvegarde native doit tourner aussi (sans écraser un réglage existant)
             await self._appliquer_sauvegarde_hub(agent_id(self.entry.entry_id), actif)
         except Exception as err:   # noqa: BLE001 : au mieux ; la sauvegarde native n'est jamais touchée
             _LOGGER.info("Sauvegarde ZeloLar : planification non modifiée : %s", err)
@@ -604,7 +607,9 @@ class HubConnector:
                         self.mods_hub = str(data["mods"] or "").lower()
                     if ok and self.save_hub and not self._cle_envoyee:
                         self.entry.async_create_background_task(self.hass, self._envoyer_cle_sauvegarde(), "zelolar_hub_save_key")
-                    if ok and "save" in data and bool(data["save"]) != self.save_hub:
+                    if ok and "save" in data and (bool(data["save"]) != self.save_hub or (not self._sauvegarde_verifiee and bool(data["save"]))):
+                        # changement dans la fiche, ou premier signal depuis le démarrage avec l'option active : (ré)applique agent, planification et mot de passe
+                        self._sauvegarde_verifiee = True
                         self.entry.async_create_background_task(self.hass, self._changer_sauvegarde_hub(bool(data["save"])), "zelolar_hub_save")
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),
                                  "ts": data.get("ts"), "commands": commands}

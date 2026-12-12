@@ -26,6 +26,11 @@ DEFAULT_MAP = {
         "sp_down": {"ptr": "input_text.entity_speedtest_down", "round": 0},
         "sp_up": {"ptr": "input_text.entity_speedtest_up", "round": 0},
     },
+    "pwr": {      # onduleur (NUT) : secteur = état « OL… », batterie en %, autonomie en minutes
+        "grid": {"ptr": "input_text.entity_ups_status", "as": "bool", "true": ["ol", "ol chrg", "ol boost", "ol trim", "ol dischrg", "ol chrg lb", "online"]},
+        "bat": {"ptr": "input_text.entity_ups_battery", "round": 0},
+        "aut": {"ptr": "input_text.entity_ups_runtime", "scale": 0.0166667, "round": 0},
+    },
 }
 
 PROFILES: dict[str, dict] = {

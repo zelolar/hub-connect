@@ -1,6 +1,8 @@
 """Moteur : envoie l'état au hub toutes les 5 minutes et exécute ses ordres de mise à jour (liste blanche)."""
 from __future__ import annotations
 
+import datetime
+
 import asyncio
 import json
 import logging
@@ -243,6 +245,7 @@ class HubConnector:
         res["integrations"] = await self.async_integrations_base()
         res["modules"] = await self._modules_affichage()
         res["tableau_defaut"] = await self._definir_tableau_defaut()
+        res["sauvegarde_auto"] = await self._definir_sauvegarde_auto()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
         self.package = {**self.package, "installed_ts": int(time.time())}
@@ -269,6 +272,35 @@ class HubConnector:
         except Exception as err:   # noqa: BLE001 : HA plus ancien ou structure changée : sans conséquence
             _LOGGER.info("Tableau de bord par défaut non défini : %s", err)
             return False
+
+    async def _definir_sauvegarde_auto(self) -> str:
+        """Sauvegarde native de HA activée par défaut (tous les jours à 03:00, 7 copies, stockage local) sur une installation neuve.
+        Uniquement si l'utilisateur n'a encore rien configuré (aucune planification, sauvegardes automatiques jamais configurées) : un choix existant n'est jamais écrasé.
+        Au mieux : sans conséquence si l'API interne de HA a changé."""
+        try:
+            from homeassistant.components.backup import DATA_MANAGER
+            from homeassistant.components.backup.config import BackupSchedule, RetentionConfig, ScheduleState
+            manager = self.hass.data.get(DATA_MANAGER)
+            if manager is None:
+                return "sauvegarde HA absente"
+            data = manager.config.data
+            if getattr(data, "automatic_backups_configured", False) or getattr(data.schedule, "state", None) != ScheduleState.NEVER:
+                return "déjà configurée"
+            agents = [a for a in manager.backup_agents if a.endswith(".local")]
+            if not agents:
+                return "aucun stockage local"
+            create = {"agent_ids": agents, "include_addons": None, "include_all_addons": True, "include_database": True,
+                      "include_folders": None, "name": None, "password": None}
+            manager.config.update(
+                create_backup=create,
+                schedule=BackupSchedule(state=ScheduleState.DAILY, time=datetime.time(3, 0)),
+                retention=RetentionConfig(copies=7, days=None),
+                automatic_backups_configured=True,
+            )
+            return "activée : tous les jours à 03:00, 7 copies"
+        except Exception as err:   # noqa: BLE001 : HA plus ancien ou API interne changée : sans conséquence
+            _LOGGER.info("Sauvegarde automatique non configurée : %s", err)
+            return f"non configurée ({type(err).__name__})"
 
     async def _retirer_http_importe(self, _now=None) -> None:
         """HA 2026.8+ : le bloc http: du package a été importé dans l'interface (entrée « http »), le bloc YAML n'a plus lieu d'être : on le retire (réparation « configuration YAML HTTP ignorée »)."""

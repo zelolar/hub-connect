@@ -332,21 +332,29 @@ class HubConnector:
         self._cle_envoyee = False   # nouvelle clé éventuelle : remise au hub au prochain signal
 
     async def _definir_sauvegarde_auto(self) -> str:
-        """Sauvegarde native de HA activée par défaut (tous les jours à 03:00, 7 copies, stockage local) sur une installation neuve.
-        Uniquement si l'utilisateur n'a encore rien configuré (aucune planification, sauvegardes automatiques jamais configurées) : un choix existant n'est jamais écrasé.
-        Au mieux : sans conséquence si l'API interne de HA a changé."""
+        """Sauvegarde native de HA activée par défaut (tous les jours à 03:00, 7 copies, stockage local) sur une installation qui n'a rien configuré.
+        Un réglage existant n'est jamais écrasé. Au mieux : l'API interne de HA change d'une version à l'autre (planification par « state » ou par « recurrence »),
+        donc aucune classe n'est importée en dur et plusieurs formes sont essayées ; l'échec est journalisé."""
         try:
+            import homeassistant.components.backup.config as cfg
             from homeassistant.components.backup import DATA_MANAGER
-            from homeassistant.components.backup.config import BackupSchedule, RetentionConfig, ScheduleState
             manager = self.hass.data.get(DATA_MANAGER)
             if manager is None:
                 return "sauvegarde HA absente"
             data = manager.config.data
+
+            def jamais() -> bool:
+                sched = data.schedule
+                for champ in ("recurrence", "state"):
+                    v = getattr(sched, champ, None)
+                    if v is not None:
+                        return str(getattr(v, "value", v)).lower() == "never"
+                return True
+
             if getattr(data, "automatic_backups_configured", False):
                 return "déjà configurée"
-            if getattr(data.schedule, "state", None) != ScheduleState.NEVER:
-                # une planification existe déjà (réglée à la main, ou posée par un essai précédent) : on la garde, on marque seulement la configuration comme faite
-                manager.config.update(automatic_backups_configured=True)
+            if not jamais():
+                manager.config.update(automatic_backups_configured=True)   # planification existante conservée ; on marque seulement la configuration comme faite
                 return "planification existante conservée"
             agents = [a for a in manager.backup_agents if a.endswith(".local")]
             if not agents:
@@ -354,33 +362,25 @@ class HubConnector:
             create = {"agent_ids": agents, "include_addons": None, "include_all_addons": True, "include_database": True,
                       "include_folders": None, "name": None,
                       "password": getattr(data.create_backup, "password", None)}   # garde un mot de passe déjà généré
-            import homeassistant.components.backup.config as cfg
             t = datetime.time(3, 0)
-            rec = getattr(cfg, "ScheduleRecurrence", None)
+            rec, st = getattr(cfg, "ScheduleRecurrence", None), getattr(cfg, "ScheduleState", None)
             essais = [
-                ({"state": ScheduleState.DAILY, "time": t}, {"copies": 7, "days": None}),
-                (({"recurrence": rec.DAILY, "time": t, "days": []}) if rec is not None else None, {"copies": 7, "days": None}),
-                (BackupSchedule(state=ScheduleState.DAILY, time=t), RetentionConfig(copies=7, days=None)),
+                {"recurrence": rec.DAILY if rec is not None else "daily", "time": t, "days": []},
+                {"state": st.DAILY if st is not None else "daily", "time": t},
             ]
-            derniere = None
-            for sched, ret in essais:
-                if sched is None:
-                    continue
+            derniere: Exception | None = None
+            for sched in essais:
                 try:
-                    manager.config.update(create_backup=create, schedule=sched, retention=ret, automatic_backups_configured=True)
+                    manager.config.update(create_backup=create, schedule=sched, retention={"copies": 7, "days": None}, automatic_backups_configured=True)
                 except Exception as err:   # noqa: BLE001 : forme d'API différente selon la version de HA : on essaie la suivante
                     derniere = err
                     continue
-                if getattr(manager.config.data.schedule, "state", None) != ScheduleState.NEVER:
-                    derniere = None
-                    break
-            if derniere is not None or getattr(manager.config.data.schedule, "state", None) == ScheduleState.NEVER:
-                _LOGGER.warning("Sauvegarde automatique non activée : %s", derniere or "planification restée sur « jamais »")
-                return f"non configurée ({derniere})"
-            return "activée : tous les jours à 03:00, 7 copies"
+                if not jamais():
+                    return "activée : tous les jours à 03:00, 7 copies"
+                derniere = RuntimeError("planification restée sur « jamais »")
+            return f"non configurée ({type(derniere).__name__}: {derniere})"
         except Exception as err:   # noqa: BLE001 : HA plus ancien ou API interne changée : sans conséquence
-            _LOGGER.info("Sauvegarde automatique non configurée : %s", err)
-            return f"non configurée ({type(err).__name__})"
+            return f"non configurée ({type(err).__name__}: {err})"
 
     async def _retirer_http_importe(self, _now=None) -> None:
         """HA 2026.8+ : le bloc http: du package a été importé dans l'interface (entrée « http »), le bloc YAML n'a plus lieu d'être : on le retire (réparation « configuration YAML HTTP ignorée »)."""

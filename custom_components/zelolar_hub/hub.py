@@ -285,7 +285,7 @@ class HubConnector:
             from .backup import agent_id, notify_listeners
             notify_listeners(self.hass)
             if actif:
-                _LOGGER.warning("Sauvegarde automatique ZeloLar : %s", await self._definir_sauvegarde_auto())   # client inscrit à la sauvegarde ZeloLar : la sauvegarde native doit tourner aussi (sans écraser un réglage existant)
+                _LOGGER.info("Sauvegarde automatique ZeloLar : %s", await self._definir_sauvegarde_auto())   # client inscrit à la sauvegarde ZeloLar : la sauvegarde native doit tourner aussi (sans écraser un réglage existant)
             await self._appliquer_sauvegarde_hub(agent_id(self.entry.entry_id), actif)
         except Exception as err:   # noqa: BLE001 : au mieux ; la sauvegarde native n'est jamais touchée
             _LOGGER.info("Sauvegarde ZeloLar : planification non modifiée : %s", err)

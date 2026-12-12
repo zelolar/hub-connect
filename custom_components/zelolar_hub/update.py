@@ -11,6 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SIGNAL_UPDATE
 from .hub import HubConnector
+from .package import empreinte_differente
 from .sensor import device_info
 
 
@@ -46,7 +47,8 @@ class PackageUpdate(UpdateEntity):
         return self._hub.package_latest_version or self._hub.package_installed_version or None
 
     def version_is_newer(self, latest_version: str, installed_version: str) -> bool:
-        return latest_version != installed_version   # sommes hexadécimales : « différent » = à réinstaller
+        # « n°5 · 00c5934b » : seule l'empreinte (après « · ») décide ; « différent » = à réinstaller
+        return empreinte_differente(latest_version, installed_version)
 
     @property
     def release_summary(self) -> str | None:

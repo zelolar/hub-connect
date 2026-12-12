@@ -287,3 +287,12 @@ def test_sans_declaration_admin_le_client_garde_tout(tmp_path):
     pkg.activate_dashboard(tmp_path, "CH__socle.zip")
     cli = yaml.safe_load((tmp_path / "dashboard_zelolar.yaml").read_text(encoding="utf-8"))
     assert len(cli["views"]) == 4 and not (tmp_path / "dashboard_zelolar_admin.yaml").exists()
+
+
+def test_libelle_package_numero_lisible():
+    assert pkg.libelle_package("00c5934b", 5) == "n°5 · 00c5934b"
+    assert pkg.libelle_package("00c5934b", 0) == "00c5934b"
+    assert pkg.libelle_package("", 3) == ""
+    assert pkg.empreinte_differente("n°6 · 1850e034", "n°5 · 00c5934b")
+    assert not pkg.empreinte_differente("n°5 · 00c5934b", "00c5934b")
+    assert not pkg.empreinte_differente("n°5 · 00c5934b", "n°5 · 00c5934b")

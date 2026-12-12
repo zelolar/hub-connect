@@ -312,3 +312,15 @@ async def async_fetch_dashboard(session: aiohttp.ClientSession, heartbeat_url: s
             return data, str(r.headers.get("X-Dashboard-Sha256", ""))
     except (aiohttp.ClientError, asyncio.TimeoutError) as err:
         raise PackageError(f"hub injoignable ({type(err).__name__})") from err
+
+
+def libelle_package(sha8: str, numero: int = 0) -> str:
+    """« n°5 · 00c5934b » quand le hub connaît le numéro de cette empreinte, sinon l'empreinte seule."""
+    if not sha8:
+        return ""
+    return f"n°{numero} · {sha8}" if numero and numero > 0 else sha8
+
+
+def empreinte_differente(a: str, b: str) -> bool:
+    """Compare deux libellés « n°5 · 00c5934b » (ou empreintes seules) : seule l'empreinte, après « · », décide."""
+    return a.rsplit(" · ", 1)[-1] != b.rsplit(" · ", 1)[-1]

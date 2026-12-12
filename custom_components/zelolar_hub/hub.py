@@ -28,7 +28,7 @@ from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, 
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
-from .package import (async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
+from .package import (libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha)
 from .payload import build_payload, repair_titles
 
@@ -73,6 +73,8 @@ class HubConnector:
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
         self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
+        self.pkg_nos: dict[str, int] = {}        # empreinte(8) -> n° lisible de l'installation (réponse du heartbeat)
+        self.pkg_next = 0                        # n° du package que le hub sert actuellement
         self.pkg_hub = ""                       # somme du package que le hub choisit pour cette installation (réponse du heartbeat)
         self.pkg_name_hub = ""                  # nom de ce package (ex. CH__confort+seguranca.zip)
         self.mods_hub = ""                      # somme des modules d'affichage que le hub sert (réponse du heartbeat)
@@ -170,11 +172,12 @@ class HubConnector:
 
     @property
     def package_installed_version(self) -> str:
-        return str(self.package.get("installed_sha") or "")[:8]
+        sha = str(self.package.get("installed_sha") or "")[:8]
+        return libelle_package(sha, int(self.pkg_nos.get(sha, 0) or 0))
 
     @property
     def package_latest_version(self) -> str:
-        return self.pkg_hub[:8]
+        return libelle_package(self.pkg_hub[:8], int(self.pkg_next or 0))
 
     def _dash_failed_recently(self) -> bool:
         r = self.dash_result
@@ -640,6 +643,11 @@ class HubConnector:
                     if ok and "pkg" in data:
                         self.pkg_hub = str(data["pkg"] or "").lower()
                         self.pkg_name_hub = str(data.get("pkn") or "")
+                        try:
+                            self.pkg_nos = {str(k): int(v) for k, v in dict(data.get("pkr") or {}).items()}
+                            self.pkg_next = int(data.get("pkx") or 0)
+                        except (TypeError, ValueError):
+                            self.pkg_nos, self.pkg_next = {}, 0
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
                     if ok and self.save_hub and not self._cle_envoyee:

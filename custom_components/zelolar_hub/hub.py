@@ -173,7 +173,10 @@ class HubConnector:
     @property
     def package_installed_version(self) -> str:
         sha = str(self.package.get("installed_sha") or "")[:8]
-        return libelle_package(sha, int(self.pkg_nos.get(sha, 0) or 0))
+        n = int(self.pkg_nos.get(sha, 0) or 0)
+        if not n and sha and sha == self.pkg_hub[:8]:
+            n = int(self.pkg_next or 0)   # installé depuis HA (sans ordre du hub) mais c'est celui que le hub sert : même numéro
+        return libelle_package(sha, n)
 
     @property
     def package_latest_version(self) -> str:

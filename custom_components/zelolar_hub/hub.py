@@ -348,13 +348,31 @@ class HubConnector:
             if not agents:
                 return "aucun stockage local"
             create = {"agent_ids": agents, "include_addons": None, "include_all_addons": True, "include_database": True,
-                      "include_folders": None, "name": None, "password": None}
-            manager.config.update(
-                create_backup=create,
-                schedule=BackupSchedule(state=ScheduleState.DAILY, time=datetime.time(3, 0)),
-                retention=RetentionConfig(copies=7, days=None),
-                automatic_backups_configured=True,
-            )
+                      "include_folders": None, "name": None,
+                      "password": getattr(data.create_backup, "password", None)}   # garde un mot de passe déjà généré
+            import homeassistant.components.backup.config as cfg
+            t = datetime.time(3, 0)
+            rec = getattr(cfg, "ScheduleRecurrence", None)
+            essais = [
+                ({"state": ScheduleState.DAILY, "time": t}, {"copies": 7, "days": None}),
+                (({"recurrence": rec.DAILY, "time": t, "days": []}) if rec is not None else None, {"copies": 7, "days": None}),
+                (BackupSchedule(state=ScheduleState.DAILY, time=t), RetentionConfig(copies=7, days=None)),
+            ]
+            derniere = None
+            for sched, ret in essais:
+                if sched is None:
+                    continue
+                try:
+                    manager.config.update(create_backup=create, schedule=sched, retention=ret, automatic_backups_configured=True)
+                except Exception as err:   # noqa: BLE001 : forme d'API différente selon la version de HA : on essaie la suivante
+                    derniere = err
+                    continue
+                if getattr(manager.config.data.schedule, "state", None) != ScheduleState.NEVER:
+                    derniere = None
+                    break
+            if derniere is not None or getattr(manager.config.data.schedule, "state", None) == ScheduleState.NEVER:
+                _LOGGER.warning("Sauvegarde automatique non activée : %s", derniere or "planification restée sur « jamais »")
+                return f"non configurée ({derniere})"
             return "activée : tous les jours à 03:00, 7 copies"
         except Exception as err:   # noqa: BLE001 : HA plus ancien ou API interne changée : sans conséquence
             _LOGGER.info("Sauvegarde automatique non configurée : %s", err)

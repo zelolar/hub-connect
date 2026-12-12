@@ -79,6 +79,7 @@ class HubConnector:
         self.dash_result: dict[str, Any] = {}   # dernier résultat de mise à jour du tableau de bord (sans secret)
         self._dash_busy = False
         self.tunnel_ready = False              # le hub a un tunnel prêt pour cette installation (réponse du heartbeat)
+        self._cle_envoyee = False              # la clé de chiffrement des sauvegardes a été remise au hub (depuis ce démarrage)
         self.save_hub = False                  # option « Sauvegarde ZeloLar » cochée dans la fiche du hub : copie distante des sauvegardes de HA
         self.last: dict[str, Any] = {"state": "en attente", "error": None, "ts": None, "commands": []}
         self.install: dict[str, Any] = {"state": "inactif", "detail": None, "ts": None}   # avancement de l'installation du package
@@ -286,6 +287,29 @@ class HubConnector:
         except Exception as err:   # noqa: BLE001 : au mieux ; la sauvegarde native n'est jamais touchée
             _LOGGER.info("Sauvegarde ZeloLar : planification non modifiée : %s", err)
 
+    async def _envoyer_cle_sauvegarde(self) -> None:
+        """Remet au hub la clé de chiffrement des sauvegardes (conservée chiffrée dans la fiche) : sans elle, une copie distante ne peut pas être restaurée."""
+        self._cle_envoyee = True   # une seule tentative à la fois ; remis à False en cas d'échec
+        try:
+            from homeassistant.components.backup import DATA_MANAGER
+            from .backup import backup_url
+            manager = self.hass.data.get(DATA_MANAGER)
+            cb = manager.config.data.create_backup if manager is not None else None
+            params = (dict(cb.to_dict()) if hasattr(cb, "to_dict") else dict(cb or {}))
+            key = params.get("password")
+            if not key:
+                self._cle_envoyee = False
+                return
+            async with async_get_clientsession(self.hass).post(
+                backup_url(self.entry.data[CONF_URL]), params={"op": "key"}, json={"key": key},
+                headers={"Authorization": f"Bearer {self.entry.data[CONF_TOKEN]}"}, timeout=aiohttp.ClientTimeout(total=20),
+            ) as resp:
+                if resp.status != 200:
+                    self._cle_envoyee = False
+        except Exception as err:   # noqa: BLE001
+            self._cle_envoyee = False
+            _LOGGER.info("Clé de sauvegarde non remise au hub : %s", err)
+
     async def _appliquer_sauvegarde_hub(self, aid: str, actif: bool) -> None:
         """Ajoute (ou retire) la copie distante aux sauvegardes automatiques de HA, chiffrées par un mot de passe propre à l'installation."""
         import secrets
@@ -302,6 +326,7 @@ class HubConnector:
                 params["password"] = secrets.token_urlsafe(18)   # affiché dans HA : Paramètres > Système > Sauvegardes (kit de secours à conserver)
         params["agent_ids"] = agents
         manager.config.update(create_backup=params)
+        self._cle_envoyee = False   # nouvelle clé éventuelle : remise au hub au prochain signal
 
     async def _definir_sauvegarde_auto(self) -> str:
         """Sauvegarde native de HA activée par défaut (tous les jours à 03:00, 7 copies, stockage local) sur une installation neuve.
@@ -577,6 +602,8 @@ class HubConnector:
                         self.dash_hub = str(data["dash"] or "").lower()
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
+                    if ok and self.save_hub and not self._cle_envoyee:
+                        self.entry.async_create_background_task(self.hass, self._envoyer_cle_sauvegarde(), "zelolar_hub_save_key")
                     if ok and "save" in data and bool(data["save"]) != self.save_hub:
                         self.entry.async_create_background_task(self.hass, self._changer_sauvegarde_hub(bool(data["save"])), "zelolar_hub_save")
                     self.last = {"state": "ok" if ok else "erreur", "error": None if ok else (data.get("error") or f"HTTP {resp.status}"),

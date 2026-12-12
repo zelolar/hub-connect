@@ -8,7 +8,7 @@ from homeassistant.exceptions import ServiceValidationError
 from .const import DOMAIN
 from .hub import HubConnector
 
-PLATFORMS = ["sensor", "switch", "button"]
+PLATFORMS = ["sensor", "switch", "button", "update"]
 SERVICE_PACKAGE = "telecharger_package"
 SERVICE_DASHBOARD = "activer_dashboard"
 SERVICE_INSTALL = "installer_package"

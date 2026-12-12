@@ -75,6 +75,11 @@
       "update_dashboard": {
         "name": "Update the ZeloLar dashboard"
       }
+    },
+    "update": {
+      "package": {
+        "name": "ZeloLar package"
+      }
     }
   }
 }

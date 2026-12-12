@@ -73,6 +73,8 @@ class HubConnector:
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
         self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
+        self.pkg_hub = ""                       # somme du package que le hub choisit pour cette installation (réponse du heartbeat)
+        self.pkg_name_hub = ""                  # nom de ce package (ex. CH__confort+seguranca.zip)
         self.mods_hub = ""                      # somme des modules d'affichage que le hub sert (réponse du heartbeat)
         self.mods_local = ""                    # somme de ceux que Hub Connect a installés (mémorisée avec le package)
         self.mods_result: dict[str, Any] = {}   # dernier résultat d'installation des modules (sans secret)
@@ -166,6 +168,14 @@ class HubConnector:
         """Le hub sert un tableau de bord différent de celui installé (et celui-ci est activé)."""
         return bool(self.dash_hub and self.dash_local and self.dash_hub != self.dash_local)
 
+    @property
+    def package_installed_version(self) -> str:
+        return str(self.package.get("installed_sha") or "")[:8]
+
+    @property
+    def package_latest_version(self) -> str:
+        return self.pkg_hub[:8]
+
     def _dash_failed_recently(self) -> bool:
         r = self.dash_result
         return bool(r and not r.get("ok") and r.get("hub_sha") == self.dash_hub and time.time() - float(r.get("ts") or 0) < 3600)
@@ -252,7 +262,7 @@ class HubConnector:
         res["sauvegarde_auto"] = await self._definir_sauvegarde_auto()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
-        self.package = {**self.package, "installed_ts": int(time.time())}
+        self.package = {**self.package, "installed_ts": int(time.time()), "installed_sha": str(self.package.get("sha256", "")).lower()}
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if restart:
@@ -603,6 +613,8 @@ class HubConnector:
             self.dash_local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
             if self.dash_local:
                 payload["dv"] = self.dash_local          # version du tableau de bord installé : le hub l'affiche et sait si elle est à jour
+            if self.package.get("installed_sha"):
+                payload["pv"] = str(self.package["installed_sha"])[:8]   # début de la somme du package installé : le hub signale un package à réinstaller
             r = self.dash_result
             if r and r.get("ts"):
                 # issue de la dernière mise à jour du tableau de bord : le hub affiche un refus (sinon il n'est visible que dans le journal de HA)
@@ -625,6 +637,9 @@ class HubConnector:
                         self.tunnel_ready = bool(data["tunnel"])
                     if ok and "dash" in data:
                         self.dash_hub = str(data["dash"] or "").lower()
+                    if ok and "pkg" in data:
+                        self.pkg_hub = str(data["pkg"] or "").lower()
+                        self.pkg_name_hub = str(data.get("pkn") or "")
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
                     if ok and self.save_hub and not self._cle_envoyee:

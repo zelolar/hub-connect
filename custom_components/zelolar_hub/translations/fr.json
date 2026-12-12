@@ -80,6 +80,11 @@
       "update_dashboard": {
         "name": "Mettre à jour le tableau de bord ZeloLar"
       }
+    },
+    "update": {
+      "package": {
+        "name": "Package ZeloLar"
+      }
     }
   }
 }

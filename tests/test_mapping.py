@@ -114,6 +114,15 @@ class MappingTest(unittest.TestCase):
         n = mapping.resolve_block(profiles.DEFAULT_MAP["net"], g, NOW)
         self.assertEqual(n, {"gw": 1, "ip": "203.0.113.10"})
 
+    def test_vm_from_host(self):
+        vm, rest = mapping.vm_from_host({"n": "Serveur", "cpu": 12, "ram": 25, "disk": 19, "temp": 55}, 4096)
+        self.assertEqual(vm, {"n": "Home Assistant", "st": "running", "cpu": 12, "ram_tot_mb": 4096, "ram_mb": 1024})
+        self.assertEqual(rest, {"temp": 55, "n": "Serveur"})
+        vm, rest = mapping.vm_from_host({"n": "Serveur", "cpu": 3, "ram": 40}, None)
+        self.assertEqual(vm, {"n": "Home Assistant", "st": "running", "cpu": 3})
+        self.assertEqual(rest, {})
+
 
 if __name__ == "__main__":
     unittest.main()
+

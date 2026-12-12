@@ -128,3 +128,19 @@ def merge_mapping(base: dict, override: dict | None) -> dict:
             else:
                 merged[block][field] = spec
     return merged
+
+
+def vm_from_host(host: dict, ram_tot_mb: float | None) -> tuple[dict, dict]:
+    """Installation dans une VM (HA OS sous Hyper-V, Proxmox…) : les mesures lues par Home Assistant (CPU, RAM) sont celles de la VM, pas de la machine hôte.
+    Renvoie (bloc vm, bloc host restant). Seule la température du processeur (capteur de l'hôte physique, s'il existe) reste dans « host »."""
+    vm: dict[str, Any] = {"n": "Home Assistant", "st": "running"}
+    if "cpu" in host:
+        vm["cpu"] = host["cpu"]
+    if ram_tot_mb and ram_tot_mb > 0:
+        vm["ram_tot_mb"] = round(ram_tot_mb)
+        if "ram" in host:
+            vm["ram_mb"] = round(host["ram"] / 100 * ram_tot_mb)
+    rest = {k: v for k, v in host.items() if k in ("temp",)}
+    if rest:
+        rest["n"] = host.get("n", "Serveur")
+    return vm, rest

@@ -12,7 +12,7 @@ from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from .const import CONNECTOR_VERSION, IGNORED_PLATFORMS
-from .mapping import merge_mapping, resolve_block
+from .mapping import merge_mapping, resolve_block, vm_from_host
 from .profiles import DEFAULT_NAME_IGNORE, PROFILES
 
 
@@ -22,6 +22,15 @@ def effective_config(options: dict[str, Any]) -> dict[str, Any]:
     mapping = merge_mapping(profile["map"], options.get("mapping_dict"))
     backup = options.get("backup_list") or profile["backup"]
     return {"map": mapping, "backup": backup, "name_ignore": options.get("name_ignore") or DEFAULT_NAME_IGNORE}
+
+
+def _machine_virtuelle(hass: HomeAssistant) -> bool:
+    """HA OS indique « chassis: vm » pour une machine virtuelle ; faux (pas de bloc VM automatique) sans Supervisor ou en cas de doute."""
+    try:
+        from homeassistant.components.hassio import get_host_info
+        return str((get_host_info(hass) or {}).get("chassis", "")).lower() == "vm"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _getter(hass: HomeAssistant):
@@ -188,4 +197,17 @@ def build_payload(hass: HomeAssistant, options: dict[str, Any], boot_ts: float |
             data = resolve_block(spec, get, now)
             if data:
                 payload[block] = data
+    # VM détectée (et table personnalisée sans bloc vm) : CPU et RAM lus sont ceux de la VM -> bloc « VM » plutôt que « Serveur »
+    if "host" in payload and "vm" not in payload and "vm" not in cfg["map"] and _machine_virtuelle(hass):
+        tot_gib = get("sensor.vm_ram_total")[0]
+        try:
+            tot_mb = float(tot_gib) * 1024 if tot_gib not in (None, "", "unknown", "unavailable") else None
+        except ValueError:
+            tot_mb = None
+        vm, rest = vm_from_host(payload["host"], tot_mb)
+        payload["vm"] = vm
+        if rest:
+            payload["host"] = rest
+        else:
+            del payload["host"]
     return {k: v for k, v in payload.items() if v is not None}

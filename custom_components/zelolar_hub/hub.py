@@ -57,6 +57,9 @@ def options_from_entry(entry: ConfigEntry) -> dict[str, Any]:
     return out
 
 
+STYLES_DASH = ("glass", "vintage", "epure", "nature")   # ordre des options de input_select.zelolar_style (HA-Socle, package apparence)
+STYLE_ENTITY = "input_select.zelolar_style"
+
 class HubConnector:
     """Un connecteur par installation."""
 
@@ -619,6 +622,9 @@ class HubConnector:
             self.dash_local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
             if self.dash_local:
                 payload["dv"] = self.dash_local          # version du tableau de bord installé : le hub l'affiche et sait si elle est à jour
+            st_key = self._style_dashboard()
+            if st_key:
+                payload["st"] = st_key               # style du tableau de bord choisi dans HA (le hub le reprend s'il a changé)
             if self.package.get("installed_sha"):
                 payload["pv"] = str(self.package["installed_sha"])[:8]   # début de la somme du package installé : le hub signale un package à réinstaller
             r = self.dash_result
@@ -651,6 +657,8 @@ class HubConnector:
                             self.pkg_next = int(data.get("pkx") or 0)
                         except (TypeError, ValueError):
                             self.pkg_nos, self.pkg_next = {}, 0
+                    if ok and data.get("style") in STYLES_DASH:
+                        self.entry.async_create_background_task(self.hass, self._appliquer_style(str(data["style"])), "zelolar_hub_style")
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
                     if ok and self.save_hub and not self._cle_envoyee:
@@ -673,6 +681,26 @@ class HubConnector:
         if self.modules_outdated and self.orders_enabled and time.time() - float(self.mods_result.get("ts") or 0) > 3600:
             # mise à jour des modules d'affichage décidée sur le hub : appliquée seule si les ordres sont autorisés (au plus une tentative par heure)
             self.entry.async_create_background_task(self.hass, self._modules_affichage(True), "zelolar_hub_modules")
+
+    def _style_dashboard(self) -> str:
+        """Style de tableau de bord choisi dans HA (input_select.zelolar_style : options dans l'ordre glass, vintage, epure, nature) ; '' si l'entité est absente."""
+        st = self.hass.states.get(STYLE_ENTITY)
+        opts = list(st.attributes.get("options") or []) if st else []
+        if st is None or st.state not in opts or opts.index(st.state) >= len(STYLES_DASH):
+            return ""
+        return STYLES_DASH[opts.index(st.state)]
+
+    async def _appliquer_style(self, cle: str) -> None:
+        """Le hub fait foi : aligne l'input_select de HA sur le style de la fiche (choix du client ou de l'administrateur)."""
+        st = self.hass.states.get(STYLE_ENTITY)
+        opts = list(st.attributes.get("options") or []) if st else []
+        i = STYLES_DASH.index(cle)
+        if st is None or i >= len(opts) or st.state == opts[i]:
+            return
+        try:
+            await self.hass.services.async_call("input_select", "select_option", {"entity_id": STYLE_ENTITY, "option": opts[i]}, blocking=False)
+        except Exception as err:  # noqa: BLE001 - sans effet sur le reste du signal de vie
+            _LOGGER.debug("Style du tableau de bord non appliqué : %s", err)
 
     async def _run_commands(self, commands: list[dict]) -> None:
         """Seules ces actions sont exécutées : installer une mise à jour proposée (update.*) et redémarrer HA."""

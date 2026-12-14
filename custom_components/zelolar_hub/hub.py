@@ -719,7 +719,7 @@ class HubConnector:
             local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
             if not sha or not local or sha == local:
                 if informer and sha and sha == local:
-                    await self.async_send()
+                    await self._informer_hub()
                 return
             try:
                 res = await self.hass.async_add_executor_job(apply_style_cache, Path(self.hass.config.config_dir), key)
@@ -732,7 +732,15 @@ class HubConnector:
             for path in ("zelolar-app", "zelolar-admin"):
                 self.hass.bus.async_fire("lovelace_updated", {"url_path": path})   # les pages ouvertes rechargent leur configuration
         if informer:
-            await self.async_send()          # le hub apprend le choix tout de suite
+            await self._informer_hub()
+
+    async def _informer_hub(self) -> None:
+        """Le hub apprend le choix tout de suite. Court délai (plusieurs choix d'affilée = un seul envoi) ; le hub refuse deux envois à moins de 20 s : un nouvel essai suit."""
+        await asyncio.sleep(3)
+        await self.async_send()
+        if "rapproch" in str((self.last or {}).get("error") or ""):
+            await asyncio.sleep(22)
+            await self.async_send()
 
     def _style_dashboard(self) -> str:
         """Style de tableau de bord choisi dans HA (input_select.zelolar_style : options dans l'ordre glass, vintage, epure, nature) ; '' si l'entité est absente."""

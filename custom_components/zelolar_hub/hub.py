@@ -20,7 +20,7 @@ from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
@@ -29,7 +29,7 @@ from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, 
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
 from .package import (libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
-                      local_dashboard_sha)
+                      local_dashboard_sha, async_fetch_styles, write_styles_cache, read_styles_index, apply_style_cache)
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,6 +75,9 @@ class HubConnector:
         self.orders_enabled = False
         self.package: dict[str, Any] = {}      # dernier package déposé (nom, somme, date)
         self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
+        self.dsh_hub: dict[str, str] = {}       # somme du tableau de bord de chaque style côté hub : copies locales tenues à jour
+        self._styles_busy = False
+        self._style_lock = asyncio.Lock()
         self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
         self.pkg_nos: dict[str, int] = {}        # empreinte(8) -> n° lisible de l'installation (réponse du heartbeat)
         self.pkg_next = 0                        # n° du package que le hub sert actuellement
@@ -511,6 +514,7 @@ class HubConnector:
     def start(self) -> None:
         @callback
         def _started(_hass) -> None:
+            self._unsubs.append(async_track_state_change_event(self.hass, [STYLE_ENTITY], self._style_change))
             self._unsubs.append(async_call_later(self.hass, START_DELAY, self._first))
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
@@ -649,6 +653,8 @@ class HubConnector:
                         self.tunnel_ready = bool(data["tunnel"])
                     if ok and "dash" in data:
                         self.dash_hub = str(data["dash"] or "").lower()
+                    if ok and isinstance(data.get("dsh"), dict):
+                        self.dsh_hub = {str(k): str(v).lower() for k, v in data["dsh"].items() if k in STYLES_DASH}
                     if ok and "pkg" in data:
                         self.pkg_hub = str(data["pkg"] or "").lower()
                         self.pkg_name_hub = str(data.get("pkn") or "")
@@ -675,12 +681,58 @@ class HubConnector:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if commands:
             self.entry.async_create_background_task(self.hass, self._run_commands(commands), "zelolar_hub_commands")
+        if self.orders_enabled and self.dsh_hub and not self._styles_busy and read_styles_index(Path(self.hass.config.config_dir)) != self.dsh_hub:
+            # copies locales des styles absentes ou périmées : on les télécharge (le choix du client s'applique ensuite sans attendre le hub)
+            self.entry.async_create_background_task(self.hass, self._maj_copies_styles(), "zelolar_hub_styles")
         if self.dashboard_outdated and self.orders_enabled and not self._dash_failed_recently():
             # le client a autorisé les ordres du hub : le tableau de bord se met à jour seul (sinon : bouton ou service)
             self.entry.async_create_background_task(self.hass, self.async_update_dashboard(True), "zelolar_hub_dashboard")
         if self.modules_outdated and self.orders_enabled and time.time() - float(self.mods_result.get("ts") or 0) > 3600:
             # mise à jour des modules d'affichage décidée sur le hub : appliquée seule si les ordres sont autorisés (au plus une tentative par heure)
             self.entry.async_create_background_task(self.hass, self._modules_affichage(True), "zelolar_hub_modules")
+
+    async def _maj_copies_styles(self) -> None:
+        """Télécharge les tableaux de bord de tous les styles et les garde dans /config/.zelolar_styles/."""
+        self._styles_busy = True
+        try:
+            styles = await async_fetch_styles(async_get_clientsession(self.hass), self.entry.data[CONF_URL], self.entry.data[CONF_TOKEN])
+            await self.hass.async_add_executor_job(write_styles_cache, Path(self.hass.config.config_dir), styles)
+            _LOGGER.info("Copies locales des styles du tableau de bord mises à jour (%s)", ", ".join(sorted(styles)))
+        except (PackageError, PackageNone, OSError) as err:
+            _LOGGER.debug("Copies locales des styles non mises à jour : %s", err)
+        finally:
+            self._styles_busy = False
+        # le style choisi s'applique maintenant si besoin (copie arrivée après le choix)
+        await self._appliquer_style_local(informer=False)
+
+    @callback
+    def _style_change(self, _event) -> None:
+        """Le client (ou le hub) a changé le sélecteur : bascule immédiate sur la copie locale, puis le hub en est informé."""
+        self.entry.async_create_background_task(self.hass, self._appliquer_style_local(informer=True), "zelolar_hub_style_local")
+
+    async def _appliquer_style_local(self, informer: bool) -> None:
+        key = self._style_dashboard()
+        if not key:
+            return
+        async with self._style_lock:
+            sha = read_styles_index(Path(self.hass.config.config_dir)).get(key)
+            local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
+            if not sha or not local or sha == local:
+                if informer and sha and sha == local:
+                    await self.async_send()
+                return
+            try:
+                res = await self.hass.async_add_executor_job(apply_style_cache, Path(self.hass.config.config_dir), key)
+            except (PackageError, PackageNone, OSError) as err:
+                _LOGGER.debug("Style %s non appliqué localement : %s", key, err)
+                return
+            self.dash_local = res["sha256"]
+            self.dash_result = {**res, "auto": True, "ts": int(time.time()), "hub_sha": self.dash_hub}
+            _LOGGER.info("Style du tableau de bord appliqué localement : %s", key)
+            for path in ("zelolar-app", "zelolar-admin"):
+                self.hass.bus.async_fire("lovelace_updated", {"url_path": path})   # les pages ouvertes rechargent leur configuration
+        if informer:
+            await self.async_send()          # le hub apprend le choix tout de suite
 
     def _style_dashboard(self) -> str:
         """Style de tableau de bord choisi dans HA (input_select.zelolar_style : options dans l'ordre glass, vintage, epure, nature) ; '' si l'entité est absente."""

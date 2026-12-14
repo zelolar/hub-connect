@@ -296,3 +296,22 @@ def test_libelle_package_numero_lisible():
     assert pkg.empreinte_differente("n°6 · 1850e034", "n°5 · 00c5934b")
     assert not pkg.empreinte_differente("n°5 · 00c5934b", "00c5934b")
     assert not pkg.empreinte_differente("n°5 · 00c5934b", "n°5 · 00c5934b")
+
+
+def test_copies_locales_des_styles(tmp_path):
+    import hashlib
+    g = b"title: G\nviews:\n- title: a\n  path: bienvenue\n"
+    v = b"title: V\nviews:\n- title: a\n  path: bienvenue\n"
+    (tmp_path / "dashboard_zelolar.yaml").write_bytes(g)
+    sg, sv = hashlib.sha256(g).hexdigest(), hashlib.sha256(v).hexdigest()
+    idx = pkg.write_styles_cache(tmp_path, {"glass": (g, sg), "vintage": (v, sv), "nature": (v, "0" * 64), "inconnu": (v, sv)})
+    assert idx == {"glass": sg, "vintage": sv}            # somme fausse et style inconnu écartés
+    assert pkg.read_styles_index(tmp_path) == idx
+    res = pkg.apply_style_cache(tmp_path, "vintage")
+    assert res["ok"] and (tmp_path / "dashboard_zelolar.yaml").read_bytes() == v
+    assert pkg.local_dashboard_sha(tmp_path) == sv
+    with pytest.raises(pkg.PackageNone):
+        pkg.apply_style_cache(tmp_path, "nature")        # pas de copie
+    (tmp_path / "dashboard_zelolar.yaml").unlink()
+    with pytest.raises(pkg.PackageError):
+        pkg.apply_style_cache(tmp_path, "glass")         # tableau de bord non activé : rien n'est écrit

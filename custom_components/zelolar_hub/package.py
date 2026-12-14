@@ -324,3 +324,72 @@ def libelle_package(sha8: str, numero: int = 0) -> str:
 def empreinte_differente(a: str, b: str) -> bool:
     """Compare deux libellés « n°5 · 00c5934b » (ou empreintes seules) : seule l'empreinte, après « · », décide."""
     return a.rsplit(" · ", 1)[-1] != b.rsplit(" · ", 1)[-1]
+
+
+STYLES_DIR = ".zelolar_styles"   # copies locales du tableau de bord de chaque style (le hub les sert en un appel) : le choix du client s'applique sans attendre le hub
+STYLES_OK = ("glass", "vintage", "epure", "nature")
+
+
+def styles_url(heartbeat_url: str) -> str:
+    return dashboard_url(heartbeat_url) + "?styles=1"
+
+
+def read_styles_index(config_dir: Path) -> dict[str, str]:
+    """Somme de chaque copie locale ({style: sha256}) ; {} si aucune."""
+    try:
+        d = json.loads((config_dir / STYLES_DIR / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: str(v).lower() for k, v in d.items() if k in STYLES_OK and isinstance(v, str)} if isinstance(d, dict) else {}
+
+
+def write_styles_cache(config_dir: Path, styles: dict[str, tuple[bytes, str]]) -> dict[str, str]:
+    """Écrit les copies valides (somme et structure vérifiées) ; renvoie l'index écrit."""
+    folder = config_dir / STYLES_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    index: dict[str, str] = {}
+    for key, (data, sha) in styles.items():
+        if key not in STYLES_OK or hashlib.sha256(data).hexdigest() != sha.lower():
+            continue
+        try:
+            check_dashboard(data)
+        except PackageError:
+            continue
+        (folder / (key + ".yaml")).write_bytes(data)
+        index[key] = sha.lower()
+    (folder / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    return index
+
+
+def apply_style_cache(config_dir: Path, key: str) -> dict[str, Any]:
+    """Applique la copie locale du style (même vérifications que le tableau de bord du hub). PackageNone s'il n'y a pas de copie."""
+    sha = read_styles_index(config_dir).get(key)
+    f = config_dir / STYLES_DIR / (key + ".yaml")
+    if not sha or not f.is_file():
+        raise PackageNone("pas de copie locale de ce style")
+    return apply_dashboard(config_dir, f.read_bytes(), sha)
+
+
+async def async_fetch_styles(session: aiohttp.ClientSession, heartbeat_url: str, token: str) -> dict[str, tuple[bytes, str]]:
+    """Télécharge les tableaux de bord de tous les styles : {style: (contenu, somme annoncée)}."""
+    try:
+        async with session.get(styles_url(heartbeat_url), headers={"Authorization": f"Bearer {token}"}, timeout=aiohttp.ClientTimeout(total=60)) as r:
+            if r.status == 404:
+                raise PackageNone("aucun tableau de bord pour cette installation")
+            if r.status != 200:
+                raise PackageError(f"hub : HTTP {r.status}")
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):
+                buf += chunk
+                if len(buf) > 4 * MAX_DASHBOARD + 65536:
+                    raise PackageError("réponse trop volumineuse")
+            doc = json.loads(bytes(buf).decode("utf-8"))
+    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+        raise PackageError(f"hub injoignable ({type(err).__name__})") from err
+    except ValueError as err:
+        raise PackageError("réponse illisible") from err
+    out: dict[str, tuple[bytes, str]] = {}
+    for k, v in (doc.get("styles") or {}).items() if isinstance(doc, dict) else []:
+        if k in STYLES_OK and isinstance(v, dict) and isinstance(v.get("yaml"), str):
+            out[k] = (v["yaml"].encode("utf-8"), str(v.get("sha") or ""))
+    return out

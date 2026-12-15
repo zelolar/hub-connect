@@ -242,7 +242,7 @@ def activate_dashboard(config_dir: Path, name: str) -> dict[str, Any]:
 
 # --- Mise à jour du tableau de bord par le hub (le hub sert le YAML, hub-connect remplace le fichier installé) ---
 DASHBOARD_FILE = "dashboard_zelolar.yaml"
-MAX_DASHBOARD = 512 * 1024
+MAX_DASHBOARD = 2 * 1024 * 1024   # les tableaux de bord complets (avec styles) dépassent 512 Ko
 
 
 def dashboard_url(heartbeat_url: str) -> str:

@@ -177,3 +177,31 @@ def test_pack_retire_fichiers_poses_par_nous_enleves(tmp_path):
     assert (Path(r["sauvegarde"]) / "files/packages/musica.yaml").is_file()      # récupérable
     inst.rollback(tmp_path, Path(r["sauvegarde"]))
     assert (tmp_path / "packages/musica.yaml").is_file() and (tmp_path / "pyscript/musica.py").is_file()   # annulation : tout revient
+
+
+LANG_FILES = {**FILES, "config/packages/b.yaml": "msg: Filtro\n", "config/langues/defaut.txt": "pt\n",
+              "config/langues/fr/packages/b.yaml": "msg: Filtre\n", "config/langues/fr/packages/noms_traduits.yaml": "homeassistant: {}\n",
+              "config/langues/pt/packages/b.yaml": "msg: Filtro\n", "config/langues/pt/packages/noms_traduits.yaml": "homeassistant:\n  customize: {}\n"}
+
+
+def test_langue_variantes_remplacent_et_ajoutent(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    name = _deposer(tmp_path, LANG_FILES)
+    pkg = tmp_path / "zelolar_package" / name
+    assert inst.langue_defaut(pkg) == "pt" and inst.choisir_langue(tmp_path, name, "fr") == "fr" and inst.choisir_langue(tmp_path, name, "en") == "pt"
+    inst.prepare_install(tmp_path, name, DEP, "pt")
+    assert (tmp_path / "packages/b.yaml").read_text() == "msg: Filtro\n"
+    r = inst.prepare_install(tmp_path, name, DEP, "fr")      # changement de langue : fichiers posés par nous, donc mis à jour
+    assert (tmp_path / "packages/b.yaml").read_text() == "msg: Filtre\n" and "packages/b.yaml" in r["mis_a_jour"] and not r["conflits"]
+    assert "customize" not in (tmp_path / "packages/noms_traduits.yaml").read_text()
+    inst.prepare_install(tmp_path, name, DEP, "pt")           # retour : aucun conflit
+    assert (tmp_path / "packages/b.yaml").read_text() == "msg: Filtro\n"
+
+
+def test_langue_fichier_du_client_jamais_ecrase(tmp_path):
+    (tmp_path / "configuration.yaml").write_text("default_config:\n", encoding="utf-8")
+    name = _deposer(tmp_path, LANG_FILES)
+    inst.prepare_install(tmp_path, name, DEP, "pt")
+    (tmp_path / "packages/b.yaml").write_text("msg: a moi\n", encoding="utf-8")
+    r = inst.prepare_install(tmp_path, name, DEP, "fr")
+    assert (tmp_path / "packages/b.yaml").read_text() == "msg: a moi\n" and "packages/b.yaml" in r["conflits"]

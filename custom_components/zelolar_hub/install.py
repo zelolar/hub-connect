@@ -128,14 +128,47 @@ def _extract_dependency(data: bytes, dest: Path, nom: str) -> int:
     return n
 
 
-def _plan(pkg: Path) -> list[tuple[Path, str]]:
+LANGUES = ("fr", "pt", "en")
+
+
+def langue_defaut(pkg: Path) -> str:
+    """Langue dans laquelle le package est écrit (config/langues/defaut.txt) ; '' pour un package sans variantes de langue."""
+    try:
+        v = (pkg / "config" / "langues" / "defaut.txt").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return v if v in LANGUES else ""
+
+
+def langue_disponible(pkg: Path, langue: str) -> bool:
+    return langue in LANGUES and (pkg / "config" / "langues" / langue).is_dir()
+
+
+def choisir_langue(config_dir: Path, name: str, voulue: str) -> str:
+    """Langue à installer : la voulue si le package en a la variante, sinon celle dans laquelle il est écrit ('' sans variantes)."""
+    stem = name[:-4] if name.endswith(".zip") else name
+    pkg = config_dir / FOLDER / stem
+    return voulue if langue_disponible(pkg, voulue) else langue_defaut(pkg)
+
+
+def _plan(pkg: Path, langue: str = "") -> list[tuple[Path, str]]:
+    """Fichiers du package -> /config. Avec `langue` : les variantes de config/langues/<langue>/ remplacent les fichiers de même chemin et ajoutent les leurs."""
     out = []
+    ov = pkg / "config" / "langues" / langue if langue_disponible(pkg, langue) else None
     for src_sub, dst_sub in MAPPING:
         root = pkg / src_sub
+        vus = set()
         if root.is_dir():
             for f in sorted(root.rglob("*")):
                 if f.is_file() and not f.is_symlink():
-                    out.append((f, f"{dst_sub}/{f.relative_to(root).as_posix()}"))
+                    rel_in = f.relative_to(root).as_posix()
+                    vus.add(rel_in)
+                    var = ov / dst_sub / rel_in if ov else None
+                    out.append((var if var is not None and var.is_file() and not var.is_symlink() else f, f"{dst_sub}/{rel_in}"))
+        if ov and (ov / dst_sub).is_dir():
+            for f in sorted((ov / dst_sub).rglob("*")):
+                if f.is_file() and not f.is_symlink() and f.relative_to(ov / dst_sub).as_posix() not in vus:
+                    out.append((f, f"{dst_sub}/{f.relative_to(ov / dst_sub).as_posix()}"))
     maison = pkg / "config" / "maison.yaml"      # réglages de la maison : à la racine de config/ dans le package, dans pyscript/ chez le client
     if maison.is_file() and not maison.is_symlink():
         out.append((maison, "pyscript/maison.yaml"))
@@ -202,7 +235,7 @@ def _check_config_text(text: str) -> None:
                            "(packages: !include_dir_named packages), puis relancer")
 
 
-def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict[str, Any]:
+def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes], langue: str = "") -> dict[str, Any]:
     """Copie le package vers /config (voir en-tête). Renvoie le compte rendu ; l'état précédent est dans backup/undo.json."""
     stem = name[:-4] if name.endswith(".zip") else name
     pkg = config_dir / FOLDER / stem
@@ -253,7 +286,7 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
             res["dependances"].append(nom)
         sec_now = (config_dir / "secrets.yaml").read_text(encoding="utf-8") if (config_dir / "secrets.yaml").is_file() else ""
         res["optionnels_ignores"] = []
-        for src, rel in _plan(pkg):
+        for src, rel in _plan(pkg, langue):
             dst = config_dir / rel
             cle = OPTIONNELS.get(rel)
             if cle:
@@ -293,7 +326,7 @@ def prepare_install(config_dir: Path, name: str, deps: dict[str, bytes]) -> dict
         # packs retirés : les fichiers que NOUS avions posés (jamais modifiés depuis) et que le nouveau package ne contient plus sont enlevés ;
         # sinon helpers, scripts et automatisations d'un pack décoché continueraient de tourner (et de signaler des erreurs).
         res["retires"] = []
-        voulus = {rel for _, rel in _plan(pkg)}
+        voulus = {rel for _, rel in _plan(pkg, langue)}
         for rel in sorted(manifest):
             if rel in voulus or rel.startswith(FOLDER):
                 continue

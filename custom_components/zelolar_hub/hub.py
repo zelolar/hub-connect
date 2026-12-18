@@ -27,8 +27,8 @@ from homeassistant.helpers.storage import Store
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
-from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
-from .package import (CLES_INSTALLATION, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
+from .install import DEPENDANCES, LANGUES, async_download_dependency, choisir_langue, langue_disponible, prepare_install, remove_imported_http_block, rollback
+from .package import (CLES_INSTALLATION, FOLDER, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha, async_fetch_styles, write_styles_cache, read_styles_index, apply_style_cache)
 from .payload import build_payload, repair_titles
 
@@ -59,6 +59,8 @@ def options_from_entry(entry: ConfigEntry) -> dict[str, Any]:
 
 STYLES_DASH = ("glass", "vintage", "epure", "nature")   # ordre des options de input_select.zelolar_style (HA-Socle, package apparence)
 STYLE_ENTITY = "input_select.zelolar_style"
+LANGUE_ENTITY = "input_select.zelolar_langue"   # options dans l'ordre fr, pt, en (HA-Socle, package apparence)
+DELAI_LANGUE_LOCAL = 120   # secondes pendant lesquelles la réponse du hub ne ramène pas le sélecteur en arrière après un choix du client
 
 class HubConnector:
     """Un connecteur par installation."""
@@ -77,6 +79,9 @@ class HubConnector:
         self.dash_hub = ""                      # somme du tableau de bord que le hub sert (réponse du heartbeat)
         self.dsh_hub: dict[str, str] = {}       # somme du tableau de bord de chaque style côté hub : copies locales tenues à jour
         self._styles_busy = False
+        self.lang_hub = ""                       # langue que le hub sert à cette installation (réponse du heartbeat)
+        self._lg_local_ts = 0.0                 # dernier choix de langue fait dans HA
+        self._lang_lock = asyncio.Lock()
         self._style_lock = asyncio.Lock()
         self.dash_local = ""                    # somme du tableau de bord installé (vide : pas activé)
         self.pkg_nos: dict[str, int] = {}        # empreinte(8) -> n° lisible de l'installation (réponse du heartbeat)
@@ -246,7 +251,7 @@ class HubConnector:
             self._set_install("annulé" if res.get("annule") else "erreur", " | ".join([str(res.get("error"))] + [str(d) for d in (res.get("details") or [])[:5]]))
         return res
 
-    async def _install_package(self, restart: bool = False) -> dict[str, Any]:
+    async def _install_package(self, restart: bool = False, langue: str | None = None) -> dict[str, Any]:
         """Service « installer_package » : copie le package déposé dans /config (voir install.py), valide la configuration, annule si elle est invalide.
         Uniquement sur appel explicite ; sans package déposé (installations existantes) : refus, rien n'est touché."""
         name = str(self.package.get("name", ""))
@@ -259,7 +264,8 @@ class HubConnector:
             for nom, repo in DEPENDANCES.items():
                 if not (cfg_dir / "custom_components" / nom).is_dir():
                     deps[nom] = await async_download_dependency(session, repo)
-            res = await self.hass.async_add_executor_job(prepare_install, cfg_dir, name, deps)
+            lg = await self.hass.async_add_executor_job(choisir_langue, cfg_dir, name, langue if langue is not None else self._langue_voulue())
+            res = await self.hass.async_add_executor_job(prepare_install, cfg_dir, name, deps, lg)
         except (PackageError, OSError) as err:
             return {"ok": False, "error": str(err)}
         self._set_install("en cours", "validation de la configuration")
@@ -274,7 +280,7 @@ class HubConnector:
         res["sauvegarde_auto"] = await self._definir_sauvegarde_auto()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
-        self.package = {**self.package, "installed_ts": int(time.time()), "installed_sha": str(self.package.get("sha256", "")).lower()}
+        self.package = {**self.package, "installed_ts": int(time.time()), "installed_sha": str(self.package.get("sha256", "")).lower(), "lang_applied": lg}
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if restart:
@@ -515,6 +521,7 @@ class HubConnector:
         @callback
         def _started(_hass) -> None:
             self._unsubs.append(async_track_state_change_event(self.hass, [STYLE_ENTITY], self._style_change))
+            self._unsubs.append(async_track_state_change_event(self.hass, [LANGUE_ENTITY], self._langue_change))
             self._unsubs.append(async_call_later(self.hass, START_DELAY, self._first))
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
@@ -629,6 +636,9 @@ class HubConnector:
             st_key = self._style_dashboard()
             if st_key:
                 payload["st"] = st_key               # style du tableau de bord choisi dans HA (le hub le reprend s'il a changé)
+            lg_key = self._langue_choisie()
+            if lg_key:
+                payload["lg"] = lg_key               # langue choisie dans HA (le hub la reprend si elle a changé)
             if self.package.get("installed_sha"):
                 payload["pv"] = str(self.package["installed_sha"])[:8]   # début de la somme du package installé : le hub signale un package à réinstaller
             r = self.dash_result
@@ -665,6 +675,9 @@ class HubConnector:
                             self.pkg_nos, self.pkg_next = {}, 0
                     if ok and data.get("style") in STYLES_DASH:
                         self.entry.async_create_background_task(self.hass, self._appliquer_style(str(data["style"])), "zelolar_hub_style")
+                    if ok and data.get("langue") in LANGUES:
+                        self.lang_hub = str(data["langue"])
+                        self.entry.async_create_background_task(self.hass, self._aligner_langue(self.lang_hub), "zelolar_hub_langue")
                     if ok and "mods" in data:
                         self.mods_hub = str(data["mods"] or "").lower()
                     if ok and self.save_hub and not self._cle_envoyee:
@@ -761,6 +774,77 @@ class HubConnector:
             await self.hass.services.async_call("input_select", "select_option", {"entity_id": STYLE_ENTITY, "option": opts[i]}, blocking=False)
         except Exception as err:  # noqa: BLE001 - sans effet sur le reste du signal de vie
             _LOGGER.debug("Style du tableau de bord non appliqué : %s", err)
+
+    def _langue_choisie(self) -> str:
+        """Langue choisie dans HA (input_select.zelolar_langue : options dans l'ordre fr, pt, en) ; '' si l'entité est absente."""
+        st = self.hass.states.get(LANGUE_ENTITY)
+        opts = list(st.attributes.get("options") or []) if st else []
+        if st is None or st.state not in opts or opts.index(st.state) >= len(LANGUES):
+            return ""
+        return LANGUES[opts.index(st.state)]
+
+    def _langue_voulue(self) -> str:
+        """Langue dans laquelle installer le package : le choix fait dans HA, sinon ce que sert le hub."""
+        return self._langue_choisie() or self.lang_hub
+
+    async def _aligner_langue(self, lg: str) -> None:
+        """Le hub fait foi : aligne le sélecteur de HA sur la langue de la fiche (choix du client ou de l'administrateur). Jamais juste après un choix local."""
+        if time.time() - self._lg_local_ts < DELAI_LANGUE_LOCAL:
+            return
+        st = self.hass.states.get(LANGUE_ENTITY)
+        opts = list(st.attributes.get("options") or []) if st else []
+        i = LANGUES.index(lg)
+        if st is None or i >= len(opts) or st.state == opts[i]:
+            return
+        try:
+            await self.hass.services.async_call("input_select", "select_option", {"entity_id": LANGUE_ENTITY, "option": opts[i]}, blocking=False)
+        except Exception as err:  # noqa: BLE001 - sans effet sur le reste du signal de vie
+            _LOGGER.debug("Langue non alignée : %s", err)
+
+    @callback
+    def _langue_change(self, event) -> None:
+        """Le sélecteur de langue a changé (client dans HA, ou hub qui l'aligne) : le package passe dans cette langue."""
+        old = event.data.get("old_state")
+        if old is None or old.state in ("unknown", "unavailable"):
+            return   # création ou restauration du sélecteur au démarrage : aucun changement de langue
+        if event.context is not None and event.context.user_id:
+            self._lg_local_ts = time.time()   # choix d'une personne dans HA
+        elif not self.orders_enabled:
+            return   # alignement venant du hub : seulement si le client autorise ses ordres
+        self.entry.async_create_background_task(self.hass, self._changer_langue(), "zelolar_hub_langue_local")
+
+    async def _changer_langue(self) -> None:
+        """Recopie les noms, textes et pont d'alertes de la langue choisie (variantes du package), informe le hub, puis redémarre HA."""
+        lg = self._langue_choisie()
+        if not lg or not self.package.get("installed_ts"):
+            return
+        async with self._lang_lock:
+            if lg == self.package.get("lang_applied"):
+                await self._informer_hub()
+                return
+            name = str(self.package.get("name", ""))
+            stem = name[:-4] if name.endswith(".zip") else name
+            cfg_dir = Path(self.hass.config.config_dir)
+            if not stem or not await self.hass.async_add_executor_job(langue_disponible, cfg_dir / FOLDER / stem, lg):
+                _LOGGER.warning("Langue %s : ce package n'a pas de variante de langue, réinstaller le package", lg)
+                return
+            if self.install["state"] == "en cours":
+                return
+            self._set_install("en cours", f"changement de langue : {lg}")
+            try:
+                res = await self._install_package(False, lg)
+            except Exception as err:  # noqa: BLE001
+                res = {"ok": False, "error": f"{type(err).__name__}: {err}"}
+            if not res.get("ok"):
+                self._set_install("erreur", f"changement de langue : {res.get('error')}")
+                _LOGGER.warning("Changement de langue refusé : %s", res.get("error"))
+                self._lg_local_ts = 0.0
+                await self._aligner_langue(str(self.package.get("lang_applied") or ""))
+                return
+            self._set_install("redémarrage en cours", f"langue : {lg}")
+        await self._informer_hub()
+        await asyncio.sleep(45)   # le tableau de bord de la nouvelle langue arrive avant le redémarrage
+        await self.hass.services.async_call("homeassistant", "restart", blocking=False)
 
     async def _run_commands(self, commands: list[dict]) -> None:
         """Seules ces actions sont exécutées : installer une mise à jour proposée (update.*) et redémarrer HA."""

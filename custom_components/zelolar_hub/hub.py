@@ -28,7 +28,7 @@ from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, 
                     RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, async_download_dependency, prepare_install, remove_imported_http_block, rollback
-from .package import (libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
+from .package import (CLES_INSTALLATION, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha, async_fetch_styles, write_styles_cache, read_styles_index, apply_style_cache)
 from .payload import build_payload, repair_titles
 
@@ -541,7 +541,7 @@ class HubConnector:
             _LOGGER.debug("Vérification du package : %s", err)
             return
         if res:
-            self.package = res
+            self.package = {**{k: v for k, v in self.package.items() if k in CLES_INSTALLATION}, **res}   # garde la trace de ce qui est installé
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
 

@@ -31,6 +31,9 @@ class PackageNone(PackageError):
     """Le hub n'a aucun package pour cette installation (cas normal des installations existantes) : jamais une erreur pour la vérification automatique."""
 
 
+CLES_INSTALLATION = ("installed_sha", "installed_ts", "base_v")   # état « installé » à ne pas perdre quand un nouveau package est déposé
+
+
 def package_url(heartbeat_url: str) -> str:
     """Adresse de api/package.php, à côté de api/heartbeat.php."""
     if heartbeat_url.endswith("heartbeat.php"):
@@ -139,7 +142,7 @@ async def async_refresh_package(hass, session: aiohttp.ClientSession, heartbeat_
     except PackageError as err:
         return current, f"dernière version non récupérée ({err}) : package déjà déposé utilisé"
     if res:
-        return res, "package mis à jour avant l'installation"
+        return {**{k: v for k, v in current.items() if k in CLES_INSTALLATION}, **res}, "package mis à jour avant l'installation"
     return current, "package déjà à jour"
 
 

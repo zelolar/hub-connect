@@ -18,6 +18,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_time_interval
@@ -525,6 +526,7 @@ class HubConnector:
             self._unsubs.append(async_call_later(self.hass, START_DELAY, self._first))
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
+            self._unsubs.append(async_call_later(self.hass, START_DELAY + 90, self._noms_registre_cb))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 120, self._auto_package))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 180, self._base_si_installe))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 240, self._retirer_http_importe))
@@ -786,6 +788,35 @@ class HubConnector:
     def _langue_voulue(self) -> str:
         """Langue dans laquelle installer le package : le choix fait dans HA, sinon ce que sert le hub."""
         return self._langue_choisie() or self.lang_hub
+
+    @callback
+    def _noms_registre_cb(self, _now=None) -> None:
+        self.entry.async_create_background_task(self.hass, self._noms_registre(), "zelolar_hub_noms_registre")
+
+    async def _noms_registre(self) -> None:
+        """Aligne le nom des entités sur la langue choisie. Les tableaux de bord affichent le nom du registre d'entités, qui reste sur celui de la
+        langue précédente : on le fixe depuis data/zelolar_noms.json du package. Un nom que le client a mis lui-même n'est jamais touché."""
+        lg = self._langue_choisie() or str(self.package.get("lang_applied") or "") or self.lang_hub
+        if lg not in LANGUES:
+            return
+        chemin = Path(self.hass.config.config_dir) / "data" / "zelolar_noms.json"
+        try:
+            noms = json.loads(await self.hass.async_add_executor_job(chemin.read_text, "utf-8"))
+        except (OSError, ValueError):
+            return
+        reg = er.async_get(self.hass)
+        n = 0
+        for eid, par_langue in noms.items():
+            voulu = par_langue.get(lg)
+            ent = reg.async_get(eid)
+            if not voulu or ent is None or ent.name == voulu:
+                continue
+            if ent.name is not None and ent.name not in par_langue.values():
+                continue   # nom choisi par le client
+            reg.async_update_entity(eid, name=voulu)
+            n += 1
+        if n:
+            _LOGGER.info("Noms des entités alignés sur la langue %s : %d", lg, n)
 
     async def _aligner_langue(self, lg: str) -> None:
         """Le hub fait foi : aligne le sélecteur de HA sur la langue de la fiche (choix du client ou de l'administrateur). Jamais juste après un choix local."""

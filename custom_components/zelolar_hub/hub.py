@@ -34,6 +34,13 @@ from .package import (CLES_INSTALLATION, FOLDER, libelle_package, async_refresh_
 from .payload import build_payload, repair_titles
 
 _LOGGER = logging.getLogger(__name__)
+
+# Nom de chaque langue cible, écrit dans la langue du message affiché (CIBLES[langue du message][langue cible]).
+CIBLES = {
+    "fr": {"fr": "français", "pt": "portugais (Brésil)", "en": "anglais"},
+    "pt": {"fr": "francês", "pt": "português (Brasil)", "en": "inglês"},
+    "en": {"fr": "French", "pt": "Portuguese (Brazil)", "en": "English"},
+}
 BASE_V = 4   # version de la liste des intégrations de base (System Monitor, Uptime, Ping, Speedtest, DNS IP pour l'IP publique, Met.no pour la météo)
 _UPDATE_ID = re.compile(r"^update\.[a-z0-9_]{1,80}$")
 _ACCESS_LOGIN = re.compile(r"^zl-[a-f0-9]{6,12}$")   # comptes temporaires créés par le hub : rien d'autre n'est jamais supprimé
@@ -880,17 +887,17 @@ class HubConnector:
     def _statut_langue(self, lg: str, etat: str) -> None:
         """Explique au client, sur le tableau de bord (carte conditionnelle des vues Apparence), ce qui se passe après son choix de langue."""
         msg = {
-            "fr": {"confirmation": "**Passer la langue en français ?** Home Assistant va redémarrer : l'écran se fige environ une minute et le changement prend 3 à 4 minutes en tout. Confirmez pour continuer, ou annulez pour garder la langue actuelle.",
+            "fr": {"confirmation": "**Passer la langue en {cible} ?** Home Assistant va redémarrer : l'écran se fige environ une minute et le changement prend 3 à 4 minutes en tout. Confirmez pour continuer, ou annulez pour garder la langue actuelle.",
                    "en cours": "**Changement de langue en cours.** Le package est recopié dans la nouvelle langue, puis Home Assistant redémarre tout seul (environ une minute). Comptez 3 à 4 minutes en tout : l'écran peut rester dans l'ancienne langue ou se figer un moment. Actualisez la page ensuite.",
-                   "redémarrage": "**Home Assistant redémarre dans un instant.** L'écran va se figer environ une minute. Actualisez la page ensuite : tout sera en français.",
+                   "redémarrage": "**Home Assistant redémarre dans un instant.** L'écran va se figer environ une minute. Actualisez la page ensuite : tout sera en {cible}.",
                    "erreur": "**Le changement de langue n'a pas pu être fait.** La langue précédente est conservée. Réessayez dans quelques minutes."},
-            "pt": {"confirmation": "**Mudar o idioma para português (Brasil)?** O Home Assistant vai reiniciar: a tela trava por cerca de um minuto e a mudança leva de 3 a 4 minutos no total. Confirme para continuar ou cancele para manter o idioma atual.",
+            "pt": {"confirmation": "**Mudar o idioma para {cible}?** O Home Assistant vai reiniciar: a tela trava por cerca de um minuto e a mudança leva de 3 a 4 minutos no total. Confirme para continuar ou cancele para manter o idioma atual.",
                    "en cours": "**Mudança de idioma em andamento.** O pacote é copiado no novo idioma e depois o Home Assistant reinicia sozinho (cerca de um minuto). Conte com 3 a 4 minutos no total: a tela pode ficar no idioma anterior ou travar por um momento. Atualize a página depois.",
-                   "redémarrage": "**O Home Assistant vai reiniciar em instantes.** A tela vai travar por cerca de um minuto. Atualize a página depois: tudo estará em português.",
+                   "redémarrage": "**O Home Assistant vai reiniciar em instantes.** A tela vai travar por cerca de um minuto. Atualize a página depois: tudo estará em {cible}.",
                    "erreur": "**Não foi possível mudar o idioma.** O idioma anterior foi mantido. Tente de novo em alguns minutos."},
-            "en": {"confirmation": "**Change the language to English?** Home Assistant will restart: the screen freezes for about a minute and the whole change takes 3 to 4 minutes. Confirm to continue, or cancel to keep the current language.",
+            "en": {"confirmation": "**Change the language to {cible}?** Home Assistant will restart: the screen freezes for about a minute and the whole change takes 3 to 4 minutes. Confirm to continue, or cancel to keep the current language.",
                    "en cours": "**Language change in progress.** The package is copied in the new language, then Home Assistant restarts by itself (about a minute). Allow 3 to 4 minutes in all: the screen may stay in the previous language or freeze for a moment. Refresh the page afterwards.",
-                   "redémarrage": "**Home Assistant is about to restart.** The screen will freeze for about a minute. Refresh the page afterwards: everything will be in English.",
+                   "redémarrage": "**Home Assistant is about to restart.** The screen will freeze for about a minute. Refresh the page afterwards: everything will be in {cible}.",
                    "erreur": "**The language could not be changed.** The previous language was kept. Please try again in a few minutes."},
         }
         # Le message s'affiche dans la langue que la personne lit encore (celle d'avant le choix), pas dans la langue cible.
@@ -899,7 +906,7 @@ class HubConnector:
             self._lg_msg = appliquee if appliquee in msg else lg
         lg_msg = getattr(self, "_lg_msg", None) or lg
         try:
-            self.hass.states.async_set("sensor.zelolar_langue_statut", etat, {"message": msg[lg_msg][etat], "etape": etat, "friendly_name": "Changement de langue"})
+            self.hass.states.async_set("sensor.zelolar_langue_statut", etat, {"message": msg[lg_msg][etat].replace("{cible}", CIBLES[lg_msg][lg]), "etape": etat, "friendly_name": "Changement de langue"})
             if etat == "erreur":
                 async_call_later(self.hass, 300, lambda _now: self._effacer_statut_langue())
         except (KeyError, ValueError):

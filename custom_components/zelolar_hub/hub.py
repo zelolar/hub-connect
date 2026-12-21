@@ -60,6 +60,8 @@ def options_from_entry(entry: ConfigEntry) -> dict[str, Any]:
 
 STYLES_DASH = ("glass", "vintage", "epure", "nature")   # ordre des options de input_select.zelolar_style (HA-Socle, package apparence)
 STYLE_ENTITY = "input_select.zelolar_style"
+LANGUE_CONFIRMER = "input_button.zelolar_langue_confirmer"
+LANGUE_ANNULER = "input_button.zelolar_langue_annuler"
 LANGUE_ENTITY = "input_select.zelolar_langue"   # options dans l'ordre fr, pt, en (HA-Socle, package apparence)
 DELAI_LANGUE_LOCAL = 120   # secondes pendant lesquelles la réponse du hub ne ramène pas le sélecteur en arrière après un choix du client
 
@@ -523,6 +525,7 @@ class HubConnector:
         def _started(_hass) -> None:
             self._unsubs.append(async_track_state_change_event(self.hass, [STYLE_ENTITY], self._style_change))
             self._unsubs.append(async_track_state_change_event(self.hass, [LANGUE_ENTITY], self._langue_change))
+            self._unsubs.append(async_track_state_change_event(self.hass, [LANGUE_CONFIRMER, LANGUE_ANNULER], self._langue_bouton))
             self._unsubs.append(async_call_later(self.hass, START_DELAY, self._first))
             self._unsubs.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=SEND_INTERVAL)))
             self._unsubs.append(async_track_time_interval(self.hass, self._poll, timedelta(seconds=POLL_INTERVAL)))
@@ -839,28 +842,61 @@ class HubConnector:
         if old is None or old.state in ("unknown", "unavailable"):
             return   # création ou restauration du sélecteur au démarrage : aucun changement de langue
         if event.context is not None and event.context.user_id:
-            self._lg_local_ts = time.time()   # choix d'une personne dans HA
+            # Choix d'une personne dans HA : le changement redémarre HA, il n'a lieu qu'après confirmation (bouton de la carte d'information).
+            self._lg_local_ts = time.time()   # le hub ne réaligne pas le sélecteur pendant que la personne décide
+            lg = self._langue_choisie()
+            if lg and lg != self.package.get("lang_applied"):
+                self._statut_langue(lg, "confirmation")
+            else:
+                self._effacer_statut_langue()
+            return
         elif not self.orders_enabled:
             return   # alignement venant du hub : seulement si le client autorise ses ordres
+        self.entry.async_create_background_task(self.hass, self._changer_langue(), "zelolar_hub_langue_local")
+
+    def _effacer_statut_langue(self) -> None:
+        self.hass.states.async_remove("sensor.zelolar_langue_statut")
+
+    @callback
+    def _langue_bouton(self, event) -> None:
+        """Boutons « Confirmer » / « Annuler » de la carte d'information du changement de langue."""
+        new = event.data.get("new_state")
+        if new is None or event.data.get("old_state") is None or new.state in ("unknown", "unavailable"):
+            return
+        if event.data.get("entity_id") == LANGUE_ANNULER:
+            self._effacer_statut_langue()
+            appliquee = str(self.package.get("lang_applied") or "")
+            st = self.hass.states.get(LANGUE_ENTITY)
+            opts = list(st.attributes.get("options") or []) if st else []
+            if appliquee in LANGUES and LANGUES.index(appliquee) < len(opts):
+                self.hass.async_create_task(self.hass.services.async_call("input_select", "select_option", {"entity_id": LANGUE_ENTITY, "option": opts[LANGUES.index(appliquee)]}))
+            return
+        st = self.hass.states.get("sensor.zelolar_langue_statut")
+        if st is None or st.attributes.get("etape") != "confirmation":
+            return
+        self._lg_local_ts = time.time()
         self.entry.async_create_background_task(self.hass, self._changer_langue(), "zelolar_hub_langue_local")
 
     def _statut_langue(self, lg: str, etat: str) -> None:
         """Explique au client, sur le tableau de bord (carte conditionnelle des vues Apparence), ce qui se passe après son choix de langue."""
         msg = {
-            "fr": {"en cours": "**Changement de langue en cours.** Le package est recopié dans la nouvelle langue, puis Home Assistant redémarre tout seul (environ une minute). Comptez 3 à 4 minutes en tout : l'écran peut rester dans l'ancienne langue ou se figer un moment. Actualisez la page ensuite.",
+            "fr": {"confirmation": "**Passer la langue en français ?** Home Assistant va redémarrer : l'écran se fige environ une minute et le changement prend 3 à 4 minutes en tout. Confirmez pour continuer, ou annulez pour garder la langue actuelle.",
+                   "en cours": "**Changement de langue en cours.** Le package est recopié dans la nouvelle langue, puis Home Assistant redémarre tout seul (environ une minute). Comptez 3 à 4 minutes en tout : l'écran peut rester dans l'ancienne langue ou se figer un moment. Actualisez la page ensuite.",
                    "redémarrage": "**Home Assistant redémarre dans un instant.** L'écran va se figer environ une minute. Actualisez la page ensuite : tout sera en français.",
                    "erreur": "**Le changement de langue n'a pas pu être fait.** La langue précédente est conservée. Réessayez dans quelques minutes."},
-            "pt": {"en cours": "**Mudança de idioma em andamento.** O pacote é copiado no novo idioma e depois o Home Assistant reinicia sozinho (cerca de um minuto). Conte com 3 a 4 minutos no total: a tela pode ficar no idioma anterior ou travar por um momento. Atualize a página depois.",
+            "pt": {"confirmation": "**Mudar o idioma para português (Brasil)?** O Home Assistant vai reiniciar: a tela trava por cerca de um minuto e a mudança leva de 3 a 4 minutos no total. Confirme para continuar ou cancele para manter o idioma atual.",
+                   "en cours": "**Mudança de idioma em andamento.** O pacote é copiado no novo idioma e depois o Home Assistant reinicia sozinho (cerca de um minuto). Conte com 3 a 4 minutos no total: a tela pode ficar no idioma anterior ou travar por um momento. Atualize a página depois.",
                    "redémarrage": "**O Home Assistant vai reiniciar em instantes.** A tela vai travar por cerca de um minuto. Atualize a página depois: tudo estará em português.",
                    "erreur": "**Não foi possível mudar o idioma.** O idioma anterior foi mantido. Tente de novo em alguns minutos."},
-            "en": {"en cours": "**Language change in progress.** The package is copied in the new language, then Home Assistant restarts by itself (about a minute). Allow 3 to 4 minutes in all: the screen may stay in the previous language or freeze for a moment. Refresh the page afterwards.",
+            "en": {"confirmation": "**Change the language to English?** Home Assistant will restart: the screen freezes for about a minute and the whole change takes 3 to 4 minutes. Confirm to continue, or cancel to keep the current language.",
+                   "en cours": "**Language change in progress.** The package is copied in the new language, then Home Assistant restarts by itself (about a minute). Allow 3 to 4 minutes in all: the screen may stay in the previous language or freeze for a moment. Refresh the page afterwards.",
                    "redémarrage": "**Home Assistant is about to restart.** The screen will freeze for about a minute. Refresh the page afterwards: everything will be in English.",
                    "erreur": "**The language could not be changed.** The previous language was kept. Please try again in a few minutes."},
         }
         try:
-            self.hass.states.async_set("sensor.zelolar_langue_statut", "actif", {"message": msg[lg][etat], "etape": etat, "friendly_name": "Changement de langue"})
+            self.hass.states.async_set("sensor.zelolar_langue_statut", etat, {"message": msg[lg][etat], "etape": etat, "friendly_name": "Changement de langue"})
             if etat == "erreur":
-                async_call_later(self.hass, 300, lambda _now: self.hass.states.async_remove("sensor.zelolar_langue_statut"))
+                async_call_later(self.hass, 300, lambda _now: self._effacer_statut_langue())
         except (KeyError, ValueError):
             pass
 

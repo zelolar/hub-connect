@@ -844,6 +844,26 @@ class HubConnector:
             return   # alignement venant du hub : seulement si le client autorise ses ordres
         self.entry.async_create_background_task(self.hass, self._changer_langue(), "zelolar_hub_langue_local")
 
+    def _statut_langue(self, lg: str, etat: str) -> None:
+        """Explique au client, sur le tableau de bord (carte conditionnelle des vues Apparence), ce qui se passe après son choix de langue."""
+        msg = {
+            "fr": {"en cours": "**Changement de langue en cours.** Le package est recopié dans la nouvelle langue, puis Home Assistant redémarre tout seul (environ une minute). Comptez 3 à 4 minutes en tout : l'écran peut rester dans l'ancienne langue ou se figer un moment. Actualisez la page ensuite.",
+                   "redémarrage": "**Home Assistant redémarre dans un instant.** L'écran va se figer environ une minute. Actualisez la page ensuite : tout sera en français.",
+                   "erreur": "**Le changement de langue n'a pas pu être fait.** La langue précédente est conservée. Réessayez dans quelques minutes."},
+            "pt": {"en cours": "**Mudança de idioma em andamento.** O pacote é copiado no novo idioma e depois o Home Assistant reinicia sozinho (cerca de um minuto). Conte com 3 a 4 minutos no total: a tela pode ficar no idioma anterior ou travar por um momento. Atualize a página depois.",
+                   "redémarrage": "**O Home Assistant vai reiniciar em instantes.** A tela vai travar por cerca de um minuto. Atualize a página depois: tudo estará em português.",
+                   "erreur": "**Não foi possível mudar o idioma.** O idioma anterior foi mantido. Tente de novo em alguns minutos."},
+            "en": {"en cours": "**Language change in progress.** The package is copied in the new language, then Home Assistant restarts by itself (about a minute). Allow 3 to 4 minutes in all: the screen may stay in the previous language or freeze for a moment. Refresh the page afterwards.",
+                   "redémarrage": "**Home Assistant is about to restart.** The screen will freeze for about a minute. Refresh the page afterwards: everything will be in English.",
+                   "erreur": "**The language could not be changed.** The previous language was kept. Please try again in a few minutes."},
+        }
+        try:
+            self.hass.states.async_set("sensor.zelolar_langue_statut", "actif", {"message": msg[lg][etat], "etape": etat, "friendly_name": "Changement de langue"})
+            if etat == "erreur":
+                async_call_later(self.hass, 300, lambda _now: self.hass.states.async_remove("sensor.zelolar_langue_statut"))
+        except (KeyError, ValueError):
+            pass
+
     async def _changer_langue(self) -> None:
         """Recopie les noms, textes et pont d'alertes de la langue choisie (variantes du package), informe le hub, puis redémarre HA."""
         lg = self._langue_choisie()
@@ -862,6 +882,7 @@ class HubConnector:
             if self.install["state"] == "en cours":
                 return
             self._set_install("en cours", f"changement de langue : {lg}")
+            self._statut_langue(lg, "en cours")
             try:
                 res = await self._install_package(False, lg)
             except Exception as err:  # noqa: BLE001
@@ -870,9 +891,12 @@ class HubConnector:
                 self._set_install("erreur", f"changement de langue : {res.get('error')}")
                 _LOGGER.warning("Changement de langue refusé : %s", res.get("error"))
                 self._lg_local_ts = 0.0
+                self._statut_langue(lg, "erreur")
                 await self._aligner_langue(str(self.package.get("lang_applied") or ""))
                 return
             self._set_install("redémarrage en cours", f"langue : {lg}")
+            self._statut_langue(lg, "redémarrage")
+            await self._noms_registre()   # les noms du registre passent tout de suite dans la nouvelle langue (le tableau de bord les affiche)
         await self._informer_hub()
         await asyncio.sleep(45)   # le tableau de bord de la nouvelle langue arrive avant le redémarrage
         await self.hass.services.async_call("homeassistant", "restart", blocking=False)

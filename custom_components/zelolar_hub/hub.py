@@ -893,8 +893,13 @@ class HubConnector:
                    "redémarrage": "**Home Assistant is about to restart.** The screen will freeze for about a minute. Refresh the page afterwards: everything will be in English.",
                    "erreur": "**The language could not be changed.** The previous language was kept. Please try again in a few minutes."},
         }
+        # Le message s'affiche dans la langue que la personne lit encore (celle d'avant le choix), pas dans la langue cible.
+        if etat == "confirmation":
+            appliquee = str(self.package.get("lang_applied") or "")
+            self._lg_msg = appliquee if appliquee in msg else lg
+        lg_msg = getattr(self, "_lg_msg", None) or lg
         try:
-            self.hass.states.async_set("sensor.zelolar_langue_statut", etat, {"message": msg[lg][etat], "etape": etat, "friendly_name": "Changement de langue"})
+            self.hass.states.async_set("sensor.zelolar_langue_statut", etat, {"message": msg[lg_msg][etat], "etape": etat, "friendly_name": "Changement de langue"})
             if etat == "erreur":
                 async_call_later(self.hass, 300, lambda _now: self._effacer_statut_langue())
         except (KeyError, ValueError):

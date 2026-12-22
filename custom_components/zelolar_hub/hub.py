@@ -981,17 +981,25 @@ class HubConnector:
                 if user.system_generated or not user.is_active:
                     continue
                 res = await async_user_store(self.hass, user.id)
-                if not isinstance(res, tuple):
-                    _LOGGER.warning("Langue des profils : API du stockage utilisateur inattendue (%s : %s)", type(res).__name__, [a for a in dir(res) if not a.startswith("_")][:20])
+                if isinstance(res, tuple):   # anciennes versions de HA : (store, données)
+                    store, data = res
+                    actuel = data.get("language")
+                    valeur = dict(actuel) if isinstance(actuel, dict) else {}
+                    if valeur.get("language") == code:
+                        continue
+                    valeur["language"] = code
+                    data["language"] = valeur
+                    store.async_delay_save(lambda d=data: d, 1)
+                elif hasattr(res, "async_set_item") and hasattr(res, "data"):   # versions récentes : objet UserStore
+                    actuel = (res.data or {}).get("language")
+                    valeur = dict(actuel) if isinstance(actuel, dict) else {}
+                    if valeur.get("language") == code:
+                        continue
+                    valeur["language"] = code
+                    await res.async_set_item("language", valeur)
+                else:
+                    _LOGGER.warning("Langue des profils : API du stockage utilisateur inattendue (%s)", type(res).__name__)
                     return
-                store, data = res
-                actuel = data.get("language")
-                valeur = dict(actuel) if isinstance(actuel, dict) else {}
-                if valeur.get("language") == code:
-                    continue
-                valeur["language"] = code
-                data["language"] = valeur
-                store.async_delay_save(lambda d=data: d, 1)
                 _LOGGER.info("Langue du profil %s : %s", user.name, code)
         except Exception as err:  # noqa: BLE001 - confort d'affichage, jamais bloquant
             _LOGGER.warning("Langue des profils non alignée : %s: %s", type(err).__name__, err)

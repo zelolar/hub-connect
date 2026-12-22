@@ -912,6 +912,31 @@ class HubConnector:
         except (KeyError, ValueError):
             pass
 
+    async def _langue_profils(self, lg: str) -> None:
+        """Aligne la langue du profil de chaque utilisateur HA (mots natifs : Indisponible, Inconnu, menus...) sur la langue ZeloLar choisie.
+        Sans effet, sans erreur, si cette version de HA n'offre pas le stockage utilisateur du frontend."""
+        code = {"fr": "fr", "pt": "pt-BR", "en": "en"}.get(lg)
+        if not code:
+            return
+        try:
+            from homeassistant.components.frontend.storage import async_user_store
+        except ImportError:
+            return
+        try:
+            for user in await self.hass.auth.async_get_users():
+                if user.system_generated or not user.is_active:
+                    continue
+                store, data = await async_user_store(self.hass, user.id)
+                actuel = data.get("language")
+                valeur = dict(actuel) if isinstance(actuel, dict) else {}
+                if valeur.get("language") == code:
+                    continue
+                valeur["language"] = code
+                data["language"] = valeur
+                store.async_delay_save(lambda d=data: d, 1)
+        except Exception as err:  # noqa: BLE001 - confort d'affichage, jamais bloquant
+            _LOGGER.debug("Langue des profils non alignée : %s", err)
+
     async def _changer_langue(self) -> None:
         """Recopie les noms, textes et pont d'alertes de la langue choisie (variantes du package), informe le hub, puis redémarre HA."""
         lg = self._langue_choisie()
@@ -945,6 +970,7 @@ class HubConnector:
             self._set_install("redémarrage en cours", f"langue : {lg}")
             self._statut_langue(lg, "redémarrage")
             await self._noms_registre()   # les noms du registre passent tout de suite dans la nouvelle langue (le tableau de bord les affiche)
+            await self._langue_profils(lg)
         await self._informer_hub()
         await asyncio.sleep(45)   # le tableau de bord de la nouvelle langue arrive avant le redémarrage
         await self.hass.services.async_call("homeassistant", "restart", blocking=False)

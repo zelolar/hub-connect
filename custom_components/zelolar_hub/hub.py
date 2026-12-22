@@ -933,7 +933,8 @@ class HubConnector:
             return
         try:
             from homeassistant.components.frontend.storage import async_user_store
-        except ImportError:
+        except ImportError as err:
+            _LOGGER.warning("Langue des profils : stockage utilisateur du frontend introuvable (%s)", err)
             return
         try:
             for user in await self.hass.auth.async_get_users():
@@ -947,8 +948,9 @@ class HubConnector:
                 valeur["language"] = code
                 data["language"] = valeur
                 store.async_delay_save(lambda d=data: d, 1)
+                _LOGGER.info("Langue du profil %s : %s", user.name, code)
         except Exception as err:  # noqa: BLE001 - confort d'affichage, jamais bloquant
-            _LOGGER.debug("Langue des profils non alignée : %s", err)
+            _LOGGER.warning("Langue des profils non alignée : %s: %s", type(err).__name__, err)
 
     async def _changer_langue(self) -> None:
         """Recopie les noms, textes et pont d'alertes de la langue choisie (variantes du package), informe le hub, puis redémarre HA."""

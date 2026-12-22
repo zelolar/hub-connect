@@ -912,6 +912,19 @@ class HubConnector:
         except (KeyError, ValueError):
             pass
 
+    async def _sauvegarde_avant_langue(self) -> None:
+        """Point de restauration avant de réécrire les fichiers et de redémarrer (service du module Sauvegarde de HA, avec ses réglages).
+        Jamais bloquant : sans service, en erreur ou au-delà de 10 min, le changement de langue continue."""
+        for svc in ("create_automatic", "create"):
+            if not self.hass.services.has_service("backup", svc):
+                continue
+            self._set_install("en cours", "sauvegarde avant changement de langue")
+            try:
+                await asyncio.wait_for(self.hass.services.async_call("backup", svc, {}, blocking=True), 600)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Sauvegarde avant changement de langue impossible : %s", err)
+            return
+
     async def _langue_profils(self, lg: str) -> None:
         """Aligne la langue du profil de chaque utilisateur HA (mots natifs : Indisponible, Inconnu, menus...) sur la langue ZeloLar choisie.
         Sans effet, sans erreur, si cette version de HA n'offre pas le stockage utilisateur du frontend."""
@@ -956,6 +969,7 @@ class HubConnector:
                 return
             self._set_install("en cours", f"changement de langue : {lg}")
             self._statut_langue(lg, "en cours")
+            await self._sauvegarde_avant_langue()
             try:
                 res = await self._install_package(False, lg)
             except Exception as err:  # noqa: BLE001

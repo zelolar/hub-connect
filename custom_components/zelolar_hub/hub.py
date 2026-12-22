@@ -746,7 +746,7 @@ class HubConnector:
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if commands:
             self.entry.async_create_background_task(self.hass, self._run_commands(commands), "zelolar_hub_commands")
-        if self.orders_enabled and self.dsh_hub and not self._styles_busy and read_styles_index(Path(self.hass.config.config_dir)) != self.dsh_hub:
+        if self.orders_enabled and self.dsh_hub and not self._styles_busy and await self.hass.async_add_executor_job(read_styles_index, Path(self.hass.config.config_dir)) != self.dsh_hub:
             # copies locales des styles absentes ou périmées : on les télécharge (le choix du client s'applique ensuite sans attendre le hub)
             self.entry.async_create_background_task(self.hass, self._maj_copies_styles(), "zelolar_hub_styles")
         if self.dashboard_outdated and self.orders_enabled and not self._dash_failed_recently():
@@ -780,7 +780,7 @@ class HubConnector:
         if not key:
             return
         async with self._style_lock:
-            sha = read_styles_index(Path(self.hass.config.config_dir)).get(key)
+            sha = (await self.hass.async_add_executor_job(read_styles_index, Path(self.hass.config.config_dir))).get(key)
             local = await self.hass.async_add_executor_job(local_dashboard_sha, Path(self.hass.config.config_dir))
             if not sha or not local or sha == local:
                 if informer and sha and sha == local:
@@ -980,7 +980,11 @@ class HubConnector:
             for user in await self.hass.auth.async_get_users():
                 if user.system_generated or not user.is_active:
                     continue
-                store, data = await async_user_store(self.hass, user.id)
+                res = await async_user_store(self.hass, user.id)
+                if not isinstance(res, tuple):
+                    _LOGGER.warning("Langue des profils : API du stockage utilisateur inattendue (%s : %s)", type(res).__name__, [a for a in dir(res) if not a.startswith("_")][:20])
+                    return
+                store, data = res
                 actuel = data.get("language")
                 valeur = dict(actuel) if isinstance(actuel, dict) else {}
                 if valeur.get("language") == code:

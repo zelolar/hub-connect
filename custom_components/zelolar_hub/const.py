@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 DOMAIN = "zelolar_hub"
-CONNECTOR_VERSION = "0.9.63"   # à garder identique à manifest.json
+CONNECTOR_VERSION = "0.9.64"   # à garder identique à manifest.json
 
 CONF_URL = "url"
 CONF_TOKEN = "token"
@@ -15,6 +15,7 @@ DEFAULT_URL = "https://hub.zelolar.app/api/heartbeat.php"
 DEFAULT_PROFILE = "none"
 SEND_INTERVAL = 300        # secondes entre deux envois
 POLL_INTERVAL = 10        # secondes entre deux interrogations légères (accès administrateur demandé depuis le hub)
+SMOKE_DELAY = 780         # secondes après le démarrage : test automatique du package installé (modules chargés, diagnostic prêt)
 START_DELAY = 60           # secondes d'attente après le démarrage de HA avant le premier envoi
 RESULT_SETTLE = 25         # secondes entre la fin d'une installation et l'envoi du résultat
 MAX_COMMANDS = 3

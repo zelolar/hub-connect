@@ -315,3 +315,8 @@ def test_copies_locales_des_styles(tmp_path):
     (tmp_path / "dashboard_zelolar.yaml").unlink()
     with pytest.raises(pkg.PackageError):
         pkg.apply_style_cache(tmp_path, "glass")         # tableau de bord non activé : rien n'est écrit
+
+
+def test_smoke_survit_a_un_nouveau_package():
+    """Le résultat du test après installation fait partie de l'état « installé » conservé quand un nouveau package est déposé."""
+    assert "smoke" in pkg.CLES_INSTALLATION

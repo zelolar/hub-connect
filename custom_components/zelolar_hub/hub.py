@@ -26,7 +26,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
-                    RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, START_DELAY, DOMAIN, CONNECTOR_VERSION)
+                    RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, SMOKE_DELAY, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, LANGUES, async_download_dependency, choisir_langue, langue_disponible, prepare_install, remove_imported_http_block, rollback
 from .package import (CLES_INSTALLATION, FOLDER, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
@@ -540,6 +540,7 @@ class HubConnector:
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 120, self._auto_package))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 180, self._base_si_installe))
             self._unsubs.append(async_call_later(self.hass, START_DELAY + 240, self._retirer_http_importe))
+            self._unsubs.append(async_call_later(self.hass, SMOKE_DELAY, self._test_apres_installation))
             self._unsubs.append(async_track_time_interval(self.hass, self._auto_package, timedelta(hours=6)))
         self._unsubs.append(async_at_started(self.hass, _started))
 
@@ -563,6 +564,42 @@ class HubConnector:
             self.package = {**{k: v for k, v in self.package.items() if k in CLES_INSTALLATION}, **res}   # garde la trace de ce qui est installé
             await self._save()
             async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+
+    async def _test_apres_installation(self, _now=None) -> None:
+        """Test automatique : une seule fois après chaque installation du package, quand Home Assistant a redémarré et que les modules ont eu le temps
+        de charger (SMOKE_DELAY). Lit le diagnostic du package (pyscript.diagnostic_executer) et quelques points simples ; le résultat part au hub avec
+        le prochain envoi (champ « sm »). Ne modifie rien et ne bloque jamais."""
+        sha = str(self.package.get("installed_sha") or "")
+        its = int(self.package.get("installed_ts") or 0)
+        if not sha or not its or int((self.package.get("smoke") or {}).get("its") or 0) == its:
+            return
+        ko: list[str] = []
+        n = 0
+        n += 1
+        if not self.hass.services.has_service("pyscript", "diagnostic_executer"):
+            ko.append("pyscript absent ou package incomplet (service de diagnostic introuvable)")
+        else:
+            try:
+                rep = await self.hass.services.async_call("pyscript", "diagnostic_executer", {}, blocking=True, return_response=True)
+                diag = rep if isinstance(rep, dict) else {}
+                if "pyscript.diagnostic_executer" in diag and isinstance(diag["pyscript.diagnostic_executer"], dict):
+                    diag = diag["pyscript.diagnostic_executer"]
+                n += 2
+                for t in list(diag.get("ko") or [])[:6]:
+                    ko.append(str(t)[:140])
+                if not diag:
+                    ko.append("diagnostic sans réponse")
+            except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
+                ko.append(f"diagnostic en erreur : {type(err).__name__}")
+        n += 1
+        if self.hass.states.get(LANGUE_ENTITY) is None:
+            ko.append("réglage de langue absent (package non chargé)")
+        n += 1
+        if self.last.get("state") != "ok":
+            ko.append("hub injoignable pendant le test")
+        self.package = {**self.package, "smoke": {"ts": int(time.time()), "its": its, "pv": sha[:8], "n": n, "ko": ko[:8]}}
+        await self._save()
+        _LOGGER.info("Test après installation : %s contrôle(s), %s point(s) à voir", n, len(ko))
 
     async def _first(self, _now) -> None:
         await self.async_send()
@@ -653,6 +690,9 @@ class HubConnector:
                 payload["lg"] = lg_key               # langue choisie dans HA (le hub la reprend si elle a changé)
             if self.package.get("installed_sha"):
                 payload["pv"] = str(self.package["installed_sha"])[:8]   # début de la somme du package installé : le hub signale un package à réinstaller
+            sm = self.package.get("smoke")
+            if isinstance(sm, dict) and sm.get("ts") and sm.get("pv") == str(self.package.get("installed_sha") or "")[:8]:
+                payload["sm"] = {"ts": int(sm["ts"]), "pv": str(sm["pv"]), "n": int(sm.get("n") or 0), "ko": [str(x)[:140] for x in (sm.get("ko") or [])[:8]]}   # test après installation
             r = self.dash_result
             if r and r.get("ts"):
                 # issue de la dernière mise à jour du tableau de bord : le hub affiche un refus (sinon il n'est visible que dans le journal de HA)

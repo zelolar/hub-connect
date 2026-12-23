@@ -26,7 +26,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
-                    RESULT_SETTLE, SEND_INTERVAL, SIGNAL_UPDATE, SMOKE_DELAY, START_DELAY, DOMAIN, CONNECTOR_VERSION)
+                    RESULT_SETTLE, MAJ_ATTENTE, SEND_INTERVAL, SIGNAL_UPDATE, SMOKE_DELAY, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
 from .install import DEPENDANCES, LANGUES, async_download_dependency, choisir_langue, langue_disponible, prepare_install, remove_imported_http_block, rollback
 from .package import (CLES_INSTALLATION, FOLDER, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
@@ -1043,6 +1043,23 @@ class HubConnector:
         await asyncio.sleep(45)   # le tableau de bord de la nouvelle langue arrive avant le redémarrage
         await self.hass.services.async_call("homeassistant", "restart", blocking=False)
 
+    async def _attendre_maj(self, eid: str) -> None:
+        """Firmware d'un appareil (Shelly, ESPHome...) : l'appareil redémarre et HA ne met à jour la version installée qu'après coup.
+        On attend (au plus MAJ_ATTENTE s) que l'entité ne propose plus de mise à jour, en la rafraîchissant de temps en temps, avant de rapporter le résultat au hub."""
+        fin = time.monotonic() + MAJ_ATTENTE
+        dernier = 0.0
+        while time.monotonic() < fin:
+            st = self.hass.states.get(eid)
+            if st is None or st.state != "on":
+                return
+            if time.monotonic() - dernier >= 45:
+                dernier = time.monotonic()
+                try:
+                    await self.hass.services.async_call("homeassistant", "update_entity", {"entity_id": eid}, blocking=True)
+                except Exception:  # noqa: BLE001 - simple rafraîchissement
+                    pass
+            await asyncio.sleep(5)
+
     async def _run_commands(self, commands: list[dict]) -> None:
         """Seules ces actions sont exécutées : installer une mise à jour proposée (update.*) et redémarrer HA."""
         async with self._cmd_lock:
@@ -1059,11 +1076,15 @@ class HubConnector:
                     st = self.hass.states.get(eid) if isinstance(eid, str) and _UPDATE_ID.match(eid) else None
                     if st is None or st.state != "on":
                         continue          # pas de mise à jour réellement proposée : rien à faire
+                    refuse = False
                     try:
                         await self.hass.services.async_call(
                             "update", "install", {"entity_id": eid, "backup": bool(cmd.get("backup"))}, blocking=True)
                     except Exception as err:  # noqa: BLE001 - le résultat est rapporté au hub
+                        refuse = True
                         _LOGGER.warning("Installation de %s refusée : %s", eid, err)
+                    if not refuse:
+                        await self._attendre_maj(eid)
                     after = self.hass.states.get(eid)
                     self.results = (self.results + [{"id": cid, "ok": not (after and after.state == "on")}])[-3:]
                     await self._save()

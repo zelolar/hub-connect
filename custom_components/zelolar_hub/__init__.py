@@ -12,6 +12,7 @@ PLATFORMS = ["sensor", "switch", "button", "update"]
 SERVICE_PACKAGE = "telecharger_package"
 SERVICE_DASHBOARD = "activer_dashboard"
 SERVICE_INSTALL = "installer_package"
+SERVICE_REVERT = "revenir_package_precedent"
 SERVICE_BASE = "ajouter_integrations_base"
 SERVICE_TUNNEL = "installer_tunnel"
 SERVICE_DASH_UPDATE = "mettre_a_jour_dashboard"
@@ -30,6 +31,13 @@ async def _service_dash_update(call: ServiceCall) -> dict:
 async def _service_dashboard(call: ServiceCall) -> dict:
     """Copie le tableau de bord du package déposé et le déclare (redémarrage nécessaire). Uniquement sur appel explicite."""
     return {entry_id: await hub.async_activate_dashboard() for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
+
+
+async def _service_revert(call: ServiceCall) -> dict:
+    """Remet le package précédent (une étape en arrière). Exige confirmer: true ; redemarrer: true pour redémarrer ensuite."""
+    if call.data.get("confirmer") is not True:
+        raise ServiceValidationError("confirmer: true est obligatoire : le retour arrière modifie /config")
+    return {entry_id: await hub.async_revert_package(call.data.get("redemarrer") is True) for entry_id, hub in call.hass.data.get(DOMAIN, {}).items()}
 
 
 async def _service_install(call: ServiceCall) -> dict:
@@ -66,6 +74,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.services.async_register(DOMAIN, SERVICE_DASHBOARD, _service_dashboard, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_INSTALL):
         hass.services.async_register(DOMAIN, SERVICE_INSTALL, _service_install, supports_response=SupportsResponse.OPTIONAL)
+    if not hass.services.has_service(DOMAIN, SERVICE_REVERT):
+        hass.services.async_register(DOMAIN, SERVICE_REVERT, _service_revert, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_BASE):
         hass.services.async_register(DOMAIN, SERVICE_BASE, _service_base, supports_response=SupportsResponse.OPTIONAL)
     if not hass.services.has_service(DOMAIN, SERVICE_DASH_UPDATE):

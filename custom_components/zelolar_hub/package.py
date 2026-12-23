@@ -31,7 +31,7 @@ class PackageNone(PackageError):
     """Le hub n'a aucun package pour cette installation (cas normal des installations existantes) : jamais une erreur pour la vérification automatique."""
 
 
-CLES_INSTALLATION = ("installed_sha", "installed_ts", "base_v", "lang_applied", "smoke")   # état « installé » à ne pas perdre quand un nouveau package est déposé
+CLES_INSTALLATION = ("installed_sha", "installed_ts", "base_v", "lang_applied", "smoke", "precedent")   # état « installé » à ne pas perdre quand un nouveau package est déposé
 
 
 def package_url(heartbeat_url: str) -> str:

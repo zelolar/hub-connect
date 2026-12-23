@@ -28,7 +28,7 @@ from homeassistant.helpers.storage import Store
 from .const import (POLL_INTERVAL, CONF_BACKUP, CONF_MAPPING, CONF_NAME_IGNORE, CONF_PROFILE, CONF_TOKEN, CONF_URL, MAX_COMMANDS,
                     RESULT_SETTLE, MAJ_ATTENTE, SEND_INTERVAL, SIGNAL_UPDATE, SMOKE_DELAY, START_DELAY, DOMAIN, CONNECTOR_VERSION)
 from .frontend import async_install_frontend
-from .install import DEPENDANCES, LANGUES, async_download_dependency, choisir_langue, langue_disponible, prepare_install, remove_imported_http_block, rollback
+from .install import DEPENDANCES, LANGUES, async_download_dependency, choisir_langue, langue_disponible, prepare_install, remove_imported_http_block, rollback, BACKUP_DIR
 from .package import (CLES_INSTALLATION, FOLDER, libelle_package, async_refresh_package, PackageError, PackageNone, activate_dashboard, apply_dashboard, async_fetch_dashboard, async_fetch_package,
                       local_dashboard_sha, async_fetch_styles, write_styles_cache, read_styles_index, apply_style_cache)
 from .payload import build_payload, repair_titles
@@ -290,7 +290,11 @@ class HubConnector:
         res["sauvegarde_auto"] = await self._definir_sauvegarde_auto()
         res["redemarrage"] = bool(restart)
         res["ok"] = True
-        self.package = {**self.package, "installed_ts": int(time.time()), "installed_sha": str(self.package.get("sha256", "")).lower(), "lang_applied": lg}
+        precedent = None
+        if self.package.get("installed_sha"):   # ce qui était installé avant : le retour arrière le remet (avec la sauvegarde de /config faite juste avant)
+            precedent = {"sha": self.package.get("installed_sha"), "ts": self.package.get("installed_ts"), "lang": self.package.get("lang_applied"),
+                         "base_v": self.package.get("base_v"), "sauvegarde": res.get("sauvegarde")}
+        self.package = {**self.package, "installed_ts": int(time.time()), "installed_sha": str(self.package.get("sha256", "")).lower(), "lang_applied": lg, "precedent": precedent}
         await self._save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
         if restart:
@@ -298,6 +302,34 @@ class HubConnector:
         else:
             res["note"] = "redémarrer Home Assistant pour activer le package"
         return res
+
+    async def async_revert_package(self, restart: bool = False) -> dict[str, Any]:
+        """Retour à la version précédente du package : remet /config comme avant la DERNIÈRE installation (fichiers créés retirés, fichiers remplacés restaurés,
+        depuis la sauvegarde faite à ce moment-là). Une seule étape en arrière ; sans installation précédente ou sans sauvegarde : refus, rien n'est touché."""
+        if self.install["state"] == "en cours":
+            return {"ok": False, "error": "une installation est déjà en cours"}
+        prec = self.package.get("precedent")
+        if not isinstance(prec, dict) or not prec.get("sauvegarde"):
+            return {"ok": False, "error": "pas de version précédente à restaurer (une seule étape en arrière, après une mise à jour du package)"}
+        backup = Path(str(prec["sauvegarde"]))
+        cfg_dir = Path(self.hass.config.config_dir)
+        if backup.parent != cfg_dir / BACKUP_DIR or not (backup / "undo.json").is_file():
+            return {"ok": False, "error": "la sauvegarde de la version précédente est introuvable"}
+        self._set_install("en cours", "retour à la version précédente du package")
+        try:
+            await self.hass.async_add_executor_job(rollback, cfg_dir, backup)
+            await self.hass.async_add_executor_job(backup.rename, backup.with_name(backup.name + ".annule"))
+        except OSError as err:
+            self._set_install("erreur", f"retour arrière : {err}")
+            return {"ok": False, "error": str(err)}
+        self.package = {**self.package, "installed_sha": prec.get("sha") or "", "installed_ts": prec.get("ts") or 0, "lang_applied": prec.get("lang") or "",
+                        "base_v": prec.get("base_v") or self.package.get("base_v"), "precedent": None}
+        await self._save()
+        self._set_install("redémarrage en cours" if restart else "ok", "version précédente du package restaurée")
+        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+        if restart:
+            await self.hass.services.async_call("homeassistant", "restart", blocking=False)
+        return {"ok": True, "restaure": prec.get("sha"), "redemarrage": bool(restart)}
 
     async def _definir_tableau_defaut(self) -> bool:
         """Tableau de bord ZeloLar = tableau de bord par défaut du système (HA 2025.12+ : Paramètres > Tableaux de bord). Uniquement à l'installation d'un package

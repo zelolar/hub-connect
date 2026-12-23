@@ -320,3 +320,8 @@ def test_copies_locales_des_styles(tmp_path):
 def test_smoke_survit_a_un_nouveau_package():
     """Le résultat du test après installation fait partie de l'état « installé » conservé quand un nouveau package est déposé."""
     assert "smoke" in pkg.CLES_INSTALLATION
+
+
+def test_precedent_survit_a_un_nouveau_package():
+    """La version précédente (pour le retour arrière) n'est pas perdue quand un nouveau package est déposé."""
+    assert "precedent" in pkg.CLES_INSTALLATION

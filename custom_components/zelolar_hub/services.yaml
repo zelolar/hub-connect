@@ -15,6 +15,17 @@ installer_package:
       selector:
         boolean:
 
+revenir_package_precedent:
+  fields:
+    confirmer:
+      required: true
+      selector:
+        boolean:
+    redemarrer:
+      required: false
+      selector:
+        boolean:
+
 ajouter_integrations_base:
   fields: {}
 
